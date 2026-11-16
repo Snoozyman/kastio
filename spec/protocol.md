@@ -115,7 +115,7 @@ Both sides run the same states. A message that the current state does not accept
 | Streaming | `ready` received; source sends CONFIG then KEY per track | All media and control messages | `bye`, a fatal error, or 3 s of silence: go to Closed | 3 s without any message |
 | Closed | Session over | Nothing | Carrier is closed | None |
 
-A timeout in the first three states is error 1003, followed by closing the carrier.
+A timeout in the first three states is error 1003, followed by closing the carrier. In Streaming, 3 s of silence closes the carrier without sending `error` or `bye`, since the peer is presumed gone; each side reports the timeout locally.
 
 **Capabilities in `hello`**
 
@@ -126,6 +126,7 @@ A timeout in the first three states is error 1003, followed by closing the carri
   "role": "sink",
   "name": "Living room TV",
   "nonce": "b64...",
+  "session": "3f2a9c0e4b7d1a6f8e5c2b9d0a7f4e1c",
   "video": [
     { "codec": "h264", "profile": "high", "level": "4.2",
       "maxWidth": 1920, "maxHeight": 1080, "maxFps": 60 }
@@ -245,7 +246,7 @@ Control messages are UTF-8 JSON objects in a type `0x00` message, each with a `t
 | `select` | Source | Choose the configuration for each track | `tracks` (id, codec, width, height, fps, bitrate), `targetDelayMs` |
 | `ready` | Sink | Decoders are set up for the last `select` | `selectId` |
 | `ping` / `pong` | Both | Heartbeat and clock offset | `id`, `t0`, `t1` |
-| `stats` | Sink | Periodic receiver report | `seq`, `decoded`, `skipped`, `bufferMs`, `decodeMs`, `latencyMs` |
+| `stats` | Sink | Periodic receiver report | `tracks` (id, seq, decoded, skipped), `bufferMs`, `decodeMs`, `latencyMs` |
 | `keyframe` | Sink | Ask for a new KEY frame | `track` |
 | `limit` | Sink | Cap what the source sends | `maxBitrate`, `maxWidth`, `maxHeight`, `maxFps` |
 | `pause` / `resume` | Both | Stop and restart media without ending the session | none |
@@ -262,7 +263,8 @@ Example `select`:
   "tracks": [
     { "id": 1, "kind": "video", "codec": "h264", "profile": "high",
       "width": 1920, "height": 1080, "fps": 60, "bitrate": 8000000 },
-    { "id": 2, "kind": "audio", "codec": "aac-lc", "rate": 48000, "channels": 2 }
+    { "id": 2, "kind": "audio", "codec": "aac-lc", "rate": 48000, "channels": 2,
+      "bitrate": 128000 }
   ]
 }
 ```
@@ -329,7 +331,7 @@ Payload-level encryption keyed from the pairing token would close this gap on ev
 
 A dropped connection is detected within 3 seconds and resumed without repeating pairing.
 
-- **Heartbeat.** Each side sends `ping` every second while the session is open. Three seconds without any message from the peer means the connection is dead.
+- **Heartbeat.** Each side sends `ping` every second from the moment it enters Negotiating until the session closes. No `ping` is sent in Connected or Authenticating, where it would be out of order. Three seconds without any message from the peer means the connection is dead.
 - **Resume.** After a drop, the dialer reconnects with the same session id and both sides repeat `hello` and `auth`. The source then sends `select`, CONFIG and a KEY frame. No old media is replayed.
 - **Resume window.** The source keeps session state for 30 seconds. After that the session id is invalid and a fresh pairing is needed.
 - **Backoff.** The dialer retries after 250 ms, 500 ms, 1 s, then every 2 s until the window closes.
