@@ -421,7 +421,10 @@ dependencies = [
 name = "kastio-wasm"
 version = "0.0.0"
 dependencies = [
+ "kastio-media",
  "kastio-proto",
+ "serde",
+ "serde_json",
  "wasm-bindgen",
 ]
 

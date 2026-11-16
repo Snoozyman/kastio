@@ -80,6 +80,11 @@ impl Muxer {
         self.origin_us = Some(origin_us);
     }
 
+    /// Sets the origin unless one is already fixed.
+    pub fn set_origin_once(&mut self, origin_us: u64) {
+        self.origin_us.get_or_insert(origin_us);
+    }
+
     /// The init segment for all tracks.
     #[must_use]
     pub fn init_segment(&self) -> Vec<u8> {
