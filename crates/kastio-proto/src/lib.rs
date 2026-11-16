@@ -10,7 +10,9 @@
 #![forbid(unsafe_code)]
 
 pub mod auth;
+pub mod congestion;
 pub mod control;
+
 pub mod wire;
 
 pub use auth::{AuthError, Nonce, SessionId, Token, Transcript};
