@@ -38,6 +38,7 @@ jobs:
         with:
           tool: cbindgen,cargo-deny
       - run: cargo xtask check
+      - run: sudo apt-get install -y valgrind && cargo xtask valgrind
 
   android:
     name: Android libraries

@@ -117,10 +117,11 @@ Dependencies point downward only: apps → bindings → crates → `kastio-proto
 `cargo xtask` is the single entry point. Create these tasks in the Foundations phase and keep this list current.
 
 ```
-cargo xtask check      fmt, clippy and tests for the whole workspace
+cargo xtask check      fmt, clippy, tests, kastio.h freshness, C smoke test (ASan), licences
 cargo xtask android    native libraries for all ABIs plus the AAR
 cargo xtask webos      WebAssembly module plus the .ipk
 cargo xtask header     regenerate kastio.h with cbindgen
+cargo xtask valgrind   run the C smoke test against kastio.h under valgrind
 cargo xtask vectors    regenerate golden vectors (requires an approved spec change)
 ```
 

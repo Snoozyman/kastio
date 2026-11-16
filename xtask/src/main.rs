@@ -21,7 +21,8 @@ tasks:
   android   native libraries for all Android ABIs
   webos     WebAssembly module plus the .ipk
   header    regenerate crates/kastio-ffi/include/kastio.h with cbindgen
-  vectors   regenerate golden vectors (requires an approved spec change)";
+  vectors   regenerate golden vectors (requires an approved spec change)
+  valgrind  run the C smoke test under valgrind";
 
 /// Android ABIs the native library is built for.
 const ANDROID_ABIS: [&str; 3] = ["arm64-v8a", "armeabi-v7a", "x86_64"];
@@ -39,6 +40,7 @@ fn main() -> ExitCode {
         Some("webos") => webos(),
         Some("header") => header(),
         Some("vectors") => vectors(),
+        Some("valgrind") => c_smoke(&["valgrind", "--error-exitcode=9", "--leak-check=full"]),
         _ => {
             eprintln!("{USAGE}");
             return ExitCode::FAILURE;
@@ -80,6 +82,7 @@ fn check() -> Result {
         "warnings",
     ])?;
     check_header()?;
+    c_smoke(&[])?;
     run(Command::new("cargo-deny")
         .args(["check", "licenses"])
         .current_dir(root()))
@@ -164,6 +167,35 @@ fn vectors() -> Result {
         out.display()
     );
     Ok(())
+}
+
+/// Builds the C smoke test against `kastio.h` and the debug library with
+/// AddressSanitizer and UBSan, and runs it. With `wrapper` (for example
+/// `valgrind`) it builds without sanitizers and runs under the wrapper.
+fn c_smoke(wrapper: &[&str]) -> Result {
+    let root = root();
+    cargo(&["build", "--locked", "-p", "kastio-ffi"])?;
+    let lib_dir = root.join("target/debug");
+    let exe = root.join("target/kastio-smoke");
+    let mut cc = Command::new(env::var("CC").unwrap_or_else(|_| "cc".into()));
+    cc.args(["-std=c11", "-Wall", "-Wextra", "-Werror", "-g"]);
+    if wrapper.is_empty() {
+        cc.arg("-fsanitize=address,undefined");
+    }
+    cc.arg("-I")
+        .arg(root.join("crates/kastio-ffi/include"))
+        .arg(root.join("crates/kastio-ffi/tests/c/smoke.c"))
+        .arg("-L")
+        .arg(&lib_dir)
+        .args(["-lkastio_ffi", "-lpthread"])
+        .arg(format!("-Wl,-rpath,{}", lib_dir.display()))
+        .arg("-o")
+        .arg(&exe);
+    run(&mut cc)?;
+    match wrapper.split_first() {
+        Some((program, args)) => run(Command::new(program).args(args).arg(&exe)),
+        None => run(Command::new(&exe).env("ASAN_OPTIONS", "detect_leaks=1")),
+    }
 }
 
 /// Fails if the checked-in `kastio.h` differs from what cbindgen generates.
