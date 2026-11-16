@@ -16,11 +16,11 @@ function probeMse(type: string): boolean {
   return typeof MediaSource !== "undefined" && MediaSource.isTypeSupported(type);
 }
 
-function run(): Line[] {
+async function run(): Promise<Line[]> {
   const lines: Line[] = [];
   const started = performance.now();
   try {
-    const core = loadCore(wasm);
+    const core = await loadCore(wasm);
     const ms = (performance.now() - started).toFixed(1);
     lines.push({ label: "WebAssembly core", value: `loaded in ${ms} ms`, ok: true });
     lines.push({ label: "Protocol version", value: core.protocolVersion, ok: true });
@@ -54,4 +54,7 @@ function render(lines: Line[]): void {
   if (status) status.textContent = allOk ? "All checks passed" : "Some checks failed";
 }
 
-render(run());
+run().then(render, (e: unknown) => {
+  const status = document.getElementById("status");
+  if (status) status.textContent = `Unexpected error: ${String(e)}`;
+});
