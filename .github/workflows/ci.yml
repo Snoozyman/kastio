@@ -1,0 +1,81 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+name: CI
+
+on:
+  push:
+    branches: [main]
+    paths: &paths
+      - "spec/**"
+      - "crates/**"
+      - "bindings/**"
+      - "apps/**"
+      - "tools/**"
+      - "xtask/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - ".cargo/**"
+      - "deny.toml"
+      - "clippy.toml"
+      - "rustfmt.toml"
+      - ".github/workflows/ci.yml"
+  pull_request:
+    paths: *paths
+
+env:
+  CARGO_TERM_COLOR: always
+  # Must match the wasm-bindgen version pinned in Cargo.toml.
+  WASM_BINDGEN_VERSION: 0.2.130
+
+jobs:
+  check:
+    name: Linux check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install stable --profile minimal -c rustfmt,clippy -t wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cbindgen,cargo-deny
+      - run: cargo xtask check
+
+  android:
+    name: Android libraries
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: >-
+          rustup toolchain install stable --profile minimal
+          -t aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
+      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-ndk
+      - run: cargo xtask android
+        env:
+          ANDROID_NDK_HOME: ${{ env.ANDROID_NDK_LATEST_HOME }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: android-jnilibs
+          path: bindings/android/jniLibs
+
+  webos:
+    name: webOS receiver
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install stable --profile minimal -t wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-bindgen-cli@${{ env.WASM_BINDGEN_VERSION }}
+      - uses: actions/setup-node@v7
+        with:
+          node-version: lts/*
+          cache: npm
+          cache-dependency-path: apps/webos-receiver/package-lock.json
+      - run: cargo xtask webos
+      - uses: actions/upload-artifact@v7
+        with:
+          name: webos-receiver-ipk
+          path: dist/*.ipk
