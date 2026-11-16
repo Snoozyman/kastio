@@ -18,7 +18,7 @@ usage: cargo xtask <task>
 
 tasks:
   check     fmt, clippy and tests for the whole workspace, header and licence checks
-  android   native libraries for all Android ABIs
+  android   native libraries for all Android ABIs, then the AAR
   webos     WebAssembly module plus the .ipk
   header    regenerate crates/kastio-ffi/include/kastio.h with cbindgen
   vectors   regenerate golden vectors (requires an approved spec change)
@@ -91,18 +91,57 @@ fn check() -> Result {
 }
 
 fn android() -> Result {
-    let out = root().join("bindings/android/jniLibs");
+    let bindings = root().join("bindings/android");
+    let out = bindings.join("jniLibs");
+    // Start clean so a library from an older layout cannot be packaged.
+    if out.exists() {
+        fs::remove_dir_all(&out)?;
+    }
     let mut cmd = Command::new("cargo");
     cmd.arg("ndk").args(["--platform", ANDROID_API]);
     for abi in ANDROID_ABIS {
         cmd.args(["-t", abi]);
     }
     cmd.arg("-o").arg(&out);
-    cmd.args(["build", "--release", "--locked", "-p", "kastio-ffi"]);
+    cmd.args(["build", "--release", "--locked", "-p", "kastio-jni"]);
     run(cmd.current_dir(root()))?;
-    println!("native libraries in {}", out.display());
-    println!("note: the AAR is built once bindings/android has its Gradle project");
+    keep_only_jni_library(&out)?;
+    gradle(
+        &bindings,
+        &[":kastio:testDebugUnitTest", ":kastio:assembleRelease"],
+    )?;
+    println!(
+        "AAR in {}",
+        bindings.join("kastio/build/outputs/aar").display()
+    );
     Ok(())
+}
+
+/// Cargo also builds kastio-ffi's own cdylib as a dependency, and cargo-ndk
+/// copies every shared library; only `libkastio.so` belongs in the AAR.
+fn keep_only_jni_library(jni_libs: &Path) -> Result {
+    for abi in fs::read_dir(jni_libs)? {
+        for file in fs::read_dir(abi?.path())? {
+            let path = file?.path();
+            if path.file_name().is_some_and(|n| n != "libkastio.so") {
+                fs::remove_file(path)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Runs the Gradle wrapper of the build in `dir`.
+fn gradle(dir: &Path, tasks: &[&str]) -> Result {
+    let wrapper = if cfg!(windows) {
+        "gradlew.bat"
+    } else {
+        "gradlew"
+    };
+    run(Command::new(dir.join(wrapper))
+        .args(["--no-daemon", "--console=plain"])
+        .args(tasks)
+        .current_dir(dir))
 }
 
 fn webos() -> Result {

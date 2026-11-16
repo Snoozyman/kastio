@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+[package]
+name = "kastio-jni"
+description = "JNI glue between the Kotlin binding and the Kastio C ABI"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "kastio"
+crate-type = ["cdylib"]
+
+[dependencies]
+jni = "0.22"
+kastio-ffi = { path = "../../../crates/kastio-ffi" }
+
+[lints]
+workspace = true

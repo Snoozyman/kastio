@@ -52,13 +52,17 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-ndk
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
       - run: cargo xtask android
         env:
           ANDROID_NDK_HOME: ${{ env.ANDROID_NDK_LATEST_HOME }}
       - uses: actions/upload-artifact@v7
         with:
-          name: android-jnilibs
-          path: bindings/android/jniLibs
+          name: kastio-aar
+          path: bindings/android/kastio/build/outputs/aar
 
   webos:
     name: webOS receiver

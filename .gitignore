@@ -5,3 +5,12 @@ bindings/web/pkg/
 bindings/android/jniLibs/
 apps/webos-receiver/build/
 *.ipk
+bindings/android/build/
+bindings/android/kastio/build/
+bindings/android/.gradle/
+bindings/android/local.properties
+apps/android-sender/build/
+apps/android-sender/app/build/
+apps/android-sender/.gradle/
+apps/android-sender/local.properties
+.kotlin/
