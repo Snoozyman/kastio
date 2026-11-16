@@ -1,6 +1,6 @@
 {
   "name": "kastio-webos-receiver",
-  "version": "0.0.1",
+  "version": "0.1.0",
   "private": true,
   "description": "Kastio receiver app for LG webOS TV 22 and later",
   "license": "GPL-3.0-or-later",
