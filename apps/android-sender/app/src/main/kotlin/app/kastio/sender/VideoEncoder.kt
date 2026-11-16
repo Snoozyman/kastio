@@ -40,6 +40,10 @@ class VideoEncoder(val quality: Quality) {
             setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
             setInteger(MediaFormat.KEY_BIT_RATE, START_BITRATE)
             setInteger(MediaFormat.KEY_FRAME_RATE, FPS)
+            // KEY_FRAME_RATE is only a hint; the display can deliver 60 or
+            // 120 frames per second. Cap what reaches the encoder to the fps
+            // the TV was promised in select.
+            setFloat(MediaFormat.KEY_MAX_FPS_TO_ENCODER, FPS.toFloat())
             setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, KEYFRAME_INTERVAL_S)
             setInteger(MediaFormat.KEY_MAX_B_FRAMES, 0)
             setInteger(MediaFormat.KEY_PRIORITY, 0)
