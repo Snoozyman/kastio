@@ -12,6 +12,7 @@
 pub mod auth;
 pub mod congestion;
 pub mod control;
+pub mod negotiate;
 
 pub mod wire;
 
