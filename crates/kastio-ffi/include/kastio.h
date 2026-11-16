@@ -17,6 +17,284 @@
  */
 #define KASTIO_ABI_VERSION 0
 
+/**
+ * Session states reported through `on_state`.
+ */
+#define KASTIO_STATE_CONNECTED 0
+
+/**
+ * Waiting for the peer's `auth`.
+ */
+#define KASTIO_STATE_AUTHENTICATING 1
+
+/**
+ * Waiting for `select` or `ready`.
+ */
+#define KASTIO_STATE_NEGOTIATING 2
+
+/**
+ * Media flows.
+ */
+#define KASTIO_STATE_STREAMING 3
+
+/**
+ * Over. No callback follows except `on_error` for the reason.
+ */
+#define KASTIO_STATE_CLOSED 4
+
+/**
+ * `on_error` code: the peer was silent for 3 s while streaming.
+ */
+#define KASTIO_LOCAL_SILENCE -1
+
+/**
+ * `on_error` code: the connection dropped without `bye`.
+ */
+#define KASTIO_LOCAL_CARRIER_CLOSED -2
+
+/**
+ * Message type of a video frame.
+ */
+#define KASTIO_TYPE_VIDEO 1
+
+/**
+ * Message type of an audio frame.
+ */
+#define KASTIO_TYPE_AUDIO 2
+
+/**
+ * Flag bit: decodes without earlier frames.
+ */
+#define KASTIO_FLAG_KEY 1
+
+/**
+ * Flag bit: decoder configuration, not a frame.
+ */
+#define KASTIO_FLAG_CONFIG 2
+
+/**
+ * Result of every call.
+ */
+typedef enum {
+  /**
+   * Success.
+   */
+  KASTIO_OK = 0,
+  /**
+   * A pointer is null, a struct too small, or a value malformed.
+   */
+  KASTIO_ERR_INVALID_ARG = 1,
+  /**
+   * The call is not valid in the session's current state.
+   */
+  KASTIO_ERR_STATE = 2,
+  /**
+   * A socket could not be opened or used.
+   */
+  KASTIO_ERR_IO = 3,
+  /**
+   * Authentication material is malformed.
+   */
+  KASTIO_ERR_AUTH = 4,
+  /**
+   * A bug in the library; see `kastio_last_error`.
+   */
+  KASTIO_ERR_INTERNAL = 255,
+} kastio_status;
+
+/**
+ * One session. Opaque to C.
+ */
+typedef struct kastio_session kastio_session;
+
+/**
+ * Everything a session needs to start.
+ */
+typedef struct {
+  /**
+   * Set by the caller to `sizeof(kastio_config)`.
+   */
+  uint32_t struct_size;
+  /**
+   * UTF-8, at most 64 characters.
+   */
+  const char *device_name;
+  /**
+   * JSON object with the `video` and `audio` arrays of `hello`.
+   */
+  const char *capabilities_json;
+  /**
+   * 32 bytes.
+   */
+  const uint8_t *token;
+  /**
+   * 32 lowercase hex characters.
+   */
+  const char *session_id;
+  /**
+   * Source only; 0 picks a free port.
+   */
+  uint16_t listen_port;
+  /**
+   * Bits per second; 0 means 6000000.
+   */
+  uint32_t start_bitrate;
+  /**
+   * 0 means 1000000.
+   */
+  uint32_t min_bitrate;
+  /**
+   * 0 means 12000000.
+   */
+  uint32_t max_bitrate;
+} kastio_config;
+
+/**
+ * Called with the new `KASTIO_STATE_*`.
+ */
+typedef void (*kastio_on_state)(void *user_data, int32_t state);
+
+/**
+ * One encoded frame, sent by a source or delivered to a sink.
+ */
+typedef struct {
+  /**
+   * Set by the caller to `sizeof(kastio_frame)`.
+   */
+  uint32_t struct_size;
+  /**
+   * `KASTIO_TYPE_VIDEO` or `KASTIO_TYPE_AUDIO`. Must match the track.
+   */
+  uint8_t type;
+  /**
+   * `KASTIO_FLAG_*` bits.
+   */
+  uint8_t flags;
+  /**
+   * Track id from `select`.
+   */
+  uint8_t track;
+  /**
+   * Presentation time in microseconds on `CLOCK_MONOTONIC`.
+   */
+  uint64_t pts_us;
+  /**
+   * The encoded bytes.
+   */
+  const uint8_t *data;
+  /**
+   * Number of bytes at `data`.
+   */
+  size_t len;
+} kastio_frame;
+
+/**
+ * Sink: one frame to decode; `render_at_us` is 0 until the clock offset is
+ * known.
+ */
+typedef void (*kastio_on_frame)(void *user_data, const kastio_frame *frame, uint64_t render_at_us);
+
+/**
+ * Source: encode a keyframe on this track.
+ */
+typedef void (*kastio_on_keyframe_request)(void *user_data, uint8_t track);
+
+/**
+ * Source: set the encoder bitrate for this track.
+ */
+typedef void (*kastio_on_bitrate)(void *user_data, uint8_t track, uint32_t bits_per_second);
+
+/**
+ * Sink: set up decoders for this `select` (JSON), then call
+ * `kastio_sink_ready`.
+ */
+typedef void (*kastio_on_select)(void *user_data, const char *select_json);
+
+/**
+ * A spec error code (1000 and up) or a `KASTIO_LOCAL_*` code.
+ */
+typedef void (*kastio_on_error)(void *user_data, int32_t code, const char *message);
+
+/**
+ * Callbacks; any may be null.
+ */
+typedef struct {
+  /**
+   * Set by the caller to `sizeof(kastio_callbacks)`.
+   */
+  uint32_t struct_size;
+  /**
+   * Passed back to every callback.
+   */
+  void *user_data;
+  /**
+   * State changes.
+   */
+  kastio_on_state on_state;
+  /**
+   * Sink frames.
+   */
+  kastio_on_frame on_frame;
+  /**
+   * Source keyframe requests.
+   */
+  kastio_on_keyframe_request on_keyframe_request;
+  /**
+   * Source bitrate changes.
+   */
+  kastio_on_bitrate on_bitrate;
+  /**
+   * Sink `select`.
+   */
+  kastio_on_select on_select;
+  /**
+   * Errors and close reasons.
+   */
+  kastio_on_error on_error;
+} kastio_callbacks;
+
+/**
+ * Counters from `kastio_get_stats`.
+ */
+typedef struct {
+  /**
+   * Set by the caller to `sizeof(kastio_stats)`.
+   */
+  uint32_t struct_size;
+  /**
+   * Current video bitrate target, bits per second.
+   */
+  uint32_t bitrate;
+  /**
+   * Age of the oldest queued media message (source).
+   */
+  uint32_t send_queue_ms;
+  /**
+   * End-to-end latency from the sink's stats (source).
+   */
+  uint32_t latency_ms;
+  /**
+   * Lowest measured round trip; 0 until known.
+   */
+  uint32_t rtt_ms;
+  /**
+   * Media messages handed to the socket.
+   */
+  uint64_t frames_sent;
+  /**
+   * Media messages dropped by congestion control.
+   */
+  uint64_t frames_dropped;
+  /**
+   * Media messages received (sink).
+   */
+  uint64_t frames_received;
+  /**
+   * Source: the port the listener is bound to.
+   */
+  uint16_t bound_port;
+} kastio_stats;
+
 #ifdef __cplusplus
 extern "C" {
 #endif // __cplusplus
@@ -27,6 +305,87 @@ extern "C" {
  * Returns `UINT32_MAX` if an internal error occurs.
  */
 uint32_t kastio_abi_version(void);
+
+/**
+ * Source: listens for a sink and returns at once with the session in `out`.
+ * The bound port is in `kastio_get_stats`.
+ *
+ * # Safety
+ *
+ * `cfg` and `cb` must point to valid structs whose `struct_size` is set;
+ * `out` must be writable. Strings in `cfg` must be NUL-terminated.
+ */
+kastio_status kastio_source_listen(const kastio_config *cfg,
+                                   const kastio_callbacks *cb,
+                                   kastio_session **out);
+
+/**
+ * Sink: dials `uri` (`cast://host:port?b=ws&s=...`) and returns once
+ * connected.
+ *
+ * # Safety
+ *
+ * As for `kastio_source_listen`; `uri` must be NUL-terminated.
+ */
+kastio_status kastio_sink_connect(const char *uri,
+                                  const kastio_config *cfg,
+                                  const kastio_callbacks *cb,
+                                  kastio_session **out);
+
+/**
+ * Sink: decoders are set up for `select_id` (from `on_select`).
+ *
+ * # Safety
+ *
+ * `s` must be a live session from this library.
+ */
+kastio_status kastio_sink_ready(kastio_session *s, uint64_t select_id);
+
+/**
+ * Source: copies one frame into the send queue.
+ *
+ * # Safety
+ *
+ * `s` must be a live session; `frame` must point to a valid frame whose
+ * `data` holds `len` bytes.
+ */
+kastio_status kastio_send_frame(kastio_session *s, const kastio_frame *frame);
+
+/**
+ * Fills `out` with current counters.
+ *
+ * # Safety
+ *
+ * `s` must be a live session; `out` must be writable with `struct_size` set.
+ */
+kastio_status kastio_get_stats(kastio_session *s, kastio_stats *out);
+
+/**
+ * Ends the session with `bye`. Callbacks still report the close; call
+ * `kastio_free` afterwards.
+ *
+ * # Safety
+ *
+ * `s` must be a live session.
+ */
+kastio_status kastio_close(kastio_session *s);
+
+/**
+ * Closes the session if needed, waits for its thread, and frees it. No
+ * callback fires after this returns. If called from inside a callback, it
+ * cannot wait for its own thread; further callbacks are suppressed instead.
+ *
+ * # Safety
+ *
+ * `s` must be null or a live session; it must not be used afterwards.
+ */
+void kastio_free(kastio_session *s);
+
+/**
+ * Returns a readable message for the last failed call on this thread, or an
+ * empty string. Valid until the next call into the library on this thread.
+ */
+const char *kastio_last_error(void);
 
 #ifdef __cplusplus
 }  // extern "C"

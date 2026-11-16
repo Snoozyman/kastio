@@ -17,8 +17,9 @@ pub mod uri;
 use std::net::{Ipv4Addr, SocketAddr};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use kastio_proto::control::Track;
 use kastio_proto::session::{CallError, SessionStats};
-use kastio_proto::{Config, Event, Flags, Nonce, Session, SessionId, Token};
+use kastio_proto::{Config, Event, Flags, MessageType, Nonce, Session, SessionId, Token};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{Notify, mpsc};
 
@@ -136,6 +137,21 @@ impl Handle {
             .as_ref()
             .map(|s| s.stats(now()))
             .unwrap_or_default()
+    }
+
+    /// The message type of `track` in the current `select`, once known.
+    #[must_use]
+    pub fn selected_kind(&self, track: u8) -> Option<MessageType> {
+        let shared = self.inner.lock();
+        let select = shared.session.as_ref()?.selected()?;
+        select
+            .tracks
+            .iter()
+            .find(|t| t.id() == track)
+            .map(|t| match t {
+                Track::Video(_) => MessageType::Video,
+                Track::Audio(_) => MessageType::Audio,
+            })
     }
 
     /// Port the listener is bound to (source), or the local port (sink).

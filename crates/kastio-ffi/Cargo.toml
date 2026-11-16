@@ -13,6 +13,10 @@ crate-type = ["cdylib", "staticlib", "rlib"]
 
 [dependencies]
 kastio-proto.workspace = true
+kastio-transport = { path = "../kastio-transport" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1.54", features = ["rt"] }
 
 [lints]
 workspace = true

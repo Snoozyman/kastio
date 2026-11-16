@@ -274,6 +274,10 @@ name = "kastio-ffi"
 version = "0.0.0"
 dependencies = [
  "kastio-proto",
+ "kastio-transport",
+ "serde",
+ "serde_json",
+ "tokio",
 ]
 
 [[package]]
