@@ -107,6 +107,9 @@ pub enum CloseReason {
     Silence,
     /// The app called [`Session::close`].
     LocalClose,
+    /// The carrier closed without `bye`. The MVP does not resume, so this
+    /// ends the session.
+    CarrierClosed,
 }
 
 /// Something the app must act on.
@@ -326,6 +329,21 @@ impl Session {
     #[must_use]
     pub fn is_finished(&self) -> bool {
         self.state == State::Closed && self.control_out.is_empty() && self.media_out.is_empty()
+    }
+
+    /// True if a message is waiting for [`Session::poll_transmit`].
+    #[must_use]
+    pub fn has_transmit(&self) -> bool {
+        !self.control_out.is_empty() || !self.media_out.is_empty()
+    }
+
+    /// The carrier closed or failed. Ends the session unless it already
+    /// ended; nothing more can be sent.
+    pub fn carrier_closed(&mut self) {
+        self.control_out.clear();
+        if self.state != State::Closed {
+            self.close_with(CloseReason::CarrierClosed);
+        }
     }
 
     /// Next thing the app must act on.
@@ -1491,6 +1509,36 @@ mod tests {
             p.stream();
             p.advance(MS(1000));
             assert!(!p.source_events.iter().any(|e| matches!(e, Event::Stats(_))));
+        }
+
+        #[test]
+        fn carrier_closed_should_end_session() {
+            let mut p = Pair::new();
+            p.stream();
+            p.source.carrier_closed();
+            let events: Vec<_> = core::iter::from_fn(|| p.source.poll_event()).collect();
+            assert_eq!(Pair::closed(&events), Some(&CloseReason::CarrierClosed));
+        }
+
+        #[test]
+        fn carrier_closed_should_discard_pending_messages() {
+            let mut p = Pair::new();
+            p.stream();
+            p.source.close(None);
+            p.source.carrier_closed();
+            assert!(p.source.is_finished());
+        }
+
+        #[test]
+        fn has_transmit_should_report_queued_hello() {
+            assert!(Session::new(config(Role::Source), MS(0)).has_transmit());
+        }
+
+        #[test]
+        fn has_transmit_should_be_false_once_drained() {
+            let mut s = Session::new(config(Role::Source), MS(0));
+            s.poll_transmit(MS(0));
+            assert!(!s.has_transmit());
         }
 
         #[test]
