@@ -77,6 +77,8 @@ fn check() -> Result {
         "kastio-proto",
         "-p",
         "kastio-wasm",
+        "-p",
+        "kastio-media",
         "--",
         "-D",
         "warnings",

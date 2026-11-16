@@ -284,7 +284,7 @@ dependencies = [
 name = "kastio-media"
 version = "0.0.0"
 dependencies = [
- "kastio-proto",
+ "thiserror",
 ]
 
 [[package]]
