@@ -120,6 +120,7 @@ Dependencies point downward only: apps → bindings → crates → `kastio-proto
 cargo xtask check      fmt, clippy and tests for the whole workspace
 cargo xtask android    native libraries for all ABIs plus the AAR
 cargo xtask webos      WebAssembly module plus the .ipk
+cargo xtask header     regenerate kastio.h with cbindgen
 cargo xtask vectors    regenerate golden vectors (requires an approved spec change)
 ```
 
