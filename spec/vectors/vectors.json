@@ -1,0 +1,864 @@
+{
+  "auth": [
+    {
+      "mac": "EfJbT3zWr0qBT5X3waM+G1DPLC19Z77NNtQjZxwthjw=",
+      "name": "mac-source",
+      "sender": "source",
+      "session": "3f2a9c0e4b7d1a6f8e5c2b9d0a7f4e1c",
+      "sinkNonce": "w8PDw8PDw8PDw8PDw8PDww==",
+      "sourceNonce": "WlpaWlpaWlpaWlpaWlpaWg==",
+      "token": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+    },
+    {
+      "mac": "u4m47AsU0zR1kLLVvTe3VYx1ZGdrhxpPdeo1b/fgjjU=",
+      "name": "mac-sink",
+      "sender": "sink",
+      "session": "3f2a9c0e4b7d1a6f8e5c2b9d0a7f4e1c",
+      "sinkNonce": "w8PDw8PDw8PDw8PDw8PDww==",
+      "sourceNonce": "WlpaWlpaWlpaWlpaWlpaWg==",
+      "token": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+    }
+  ],
+  "description": "Golden vectors for the Kastio cast transport protocol v0.1. Hex strings are whole messages, header included. See spec/vectors/README.md.",
+  "messages": [
+    {
+      "description": "hello from a source",
+      "header": {
+        "flags": 0,
+        "pts": 0,
+        "seq": 0,
+        "track": 0,
+        "type": 0
+      },
+      "hex": "000000000000000000000000000000007b2274223a2268656c6c6f222c22766572223a22302e31222c22726f6c65223a22736f75726365222c226e616d65223a22506978656c2070686f6e65222c226e6f6e6365223a22576c7061576c7061576c7061576c7061576c706157673d3d222c2273657373696f6e223a223366326139633065346237643161366638653563326239643061376634653163222c22766964656f223a5b7b22636f646563223a2268323634222c2270726f66696c65223a2268696768222c226c6576656c223a22342e30222c226d61785769647468223a313932302c226d6178486569676874223a313038302c226d6178467073223a33307d5d2c22617564696f223a5b7b22636f646563223a226161632d6c63222c227261746573223a5b34383030305d2c226368616e6e656c73223a327d5d2c226665617475726573223a5b227374617473225d7d",
+      "json": {
+        "audio": [
+          {
+            "channels": 2,
+            "codec": "aac-lc",
+            "rates": [
+              48000
+            ]
+          }
+        ],
+        "features": [
+          "stats"
+        ],
+        "name": "Pixel phone",
+        "nonce": "WlpaWlpaWlpaWlpaWlpaWg==",
+        "role": "source",
+        "session": "3f2a9c0e4b7d1a6f8e5c2b9d0a7f4e1c",
+        "t": "hello",
+        "ver": "0.1",
+        "video": [
+          {
+            "codec": "h264",
+            "level": "4.0",
+            "maxFps": 30,
+            "maxHeight": 1080,
+            "maxWidth": 1920,
+            "profile": "high"
+          }
+        ]
+      },
+      "name": "hello-source"
+    },
+    {
+      "description": "hello from a sink",
+      "header": {
+        "flags": 0,
+        "pts": 0,
+        "seq": 0,
+        "track": 0,
+        "type": 0
+      },
+      "hex": "000000000000000000000000000000007b2274223a2268656c6c6f222c22766572223a22302e31222c22726f6c65223a2273696e6b222c226e616d65223a224c6976696e6720726f6f6d205456222c226e6f6e6365223a22773850447738504477385044773850447738504477773d3d222c2273657373696f6e223a223366326139633065346237643161366638653563326239643061376634653163222c22766964656f223a5b7b22636f646563223a2268323634222c2270726f66696c65223a2268696768222c226c6576656c223a22342e30222c226d61785769647468223a313932302c226d6178486569676874223a313038302c226d6178467073223a33307d5d2c22617564696f223a5b7b22636f646563223a226161632d6c63222c227261746573223a5b34383030305d2c226368616e6e656c73223a327d5d2c226665617475726573223a5b227374617473225d7d",
+      "json": {
+        "audio": [
+          {
+            "channels": 2,
+            "codec": "aac-lc",
+            "rates": [
+              48000
+            ]
+          }
+        ],
+        "features": [
+          "stats"
+        ],
+        "name": "Living room TV",
+        "nonce": "w8PDw8PDw8PDw8PDw8PDww==",
+        "role": "sink",
+        "session": "3f2a9c0e4b7d1a6f8e5c2b9d0a7f4e1c",
+        "t": "hello",
+        "ver": "0.1",
+        "video": [
+          {
+            "codec": "h264",
+            "level": "4.0",
+            "maxFps": 30,
+            "maxHeight": 1080,
+            "maxWidth": 1920,
+            "profile": "high"
+          }
+        ]
+      },
+      "name": "hello-sink"
+    },
+    {
+      "description": "auth from the source for the fixed transcript",
+      "header": {
+        "flags": 0,
+        "pts": 0,
+        "seq": 0,
+        "track": 0,
+        "type": 0
+      },
+      "hex": "000000000000000000000000000000007b2274223a2261757468222c226d6163223a2245664a6254337a57723071425435583377614d2b473144504c4331395a37374e4e74516a5a787774686a773d227d",
+      "json": {
+        "mac": "EfJbT3zWr0qBT5X3waM+G1DPLC19Z77NNtQjZxwthjw=",
+        "t": "auth"
+      },
+      "name": "auth-source"
+    },
+    {
+      "description": "video and audio select",
+      "header": {
+        "flags": 0,
+        "pts": 0,
+        "seq": 0,
+        "track": 0,
+        "type": 0
+      },
+      "hex": "000000000000000000000000000000007b2274223a2273656c656374222c2273656c6563744964223a312c2274617267657444656c61794d73223a34302c22747261636b73223a5b7b226b696e64223a22766964656f222c226964223a312c22636f646563223a2268323634222c2270726f66696c65223a2268696768222c227769647468223a313932302c22686569676874223a313038302c22667073223a33302c2262697472617465223a363030303030307d2c7b226b696e64223a22617564696f222c226964223a322c22636f646563223a226161632d6c63222c2272617465223a34383030302c226368616e6e656c73223a322c2262697472617465223a3132383030307d5d7d",
+      "json": {
+        "selectId": 1,
+        "t": "select",
+        "targetDelayMs": 40,
+        "tracks": [
+          {
+            "bitrate": 6000000,
+            "codec": "h264",
+            "fps": 30,
+            "height": 1080,
+            "id": 1,
+            "kind": "video",
+            "profile": "high",
+            "width": 1920
+          },
+          {
+            "bitrate": 128000,
+            "channels": 2,
+            "codec": "aac-lc",
+            "id": 2,
+            "kind": "audio",
+            "rate": 48000
+          }
+        ]
+      },
+      "name": "select"
+    },
+    {
+      "description": "ready for select 1",
+      "header": {
+        "flags": 0,
+        "pts": 0,
+        "seq": 0,
+        "track": 0,
+        "type": 0
+      },
+      "hex": "000000000000000000000000000000007b2274223a227265616479222c2273656c6563744964223a317d",
+      "json": {
+        "selectId": 1,
+        "t": "ready"
+      },
+      "name": "ready"
+    },
+    {
+      "description": "ping",
+      "header": {
+        "flags": 0,
+        "pts": 0,
+        "seq": 0,
+        "track": 0,
+        "type": 0
+      },
+      "hex": "000000000000000000000000000000007b2274223a2270696e67222c226964223a372c227430223a313030303030307d",
+      "json": {
+        "id": 7,
+        "t": "ping",
+        "t0": 1000000
+      },
+      "name": "ping"
+    },
+    {
+      "description": "pong",
+      "header": {
+        "flags": 0,
+        "pts": 0,
+        "seq": 0,
+        "track": 0,
+        "type": 0
+      },
+      "hex": "000000000000000000000000000000007b2274223a22706f6e67222c226964223a372c227430223a313030303030302c227431223a353030303235307d",
+      "json": {
+        "id": 7,
+        "t": "pong",
+        "t0": 1000000,
+        "t1": 5000250
+      },
+      "name": "pong"
+    },
+    {
+      "description": "stats with two tracks",
+      "header": {
+        "flags": 0,
+        "pts": 0,
+        "seq": 0,
+        "track": 0,
+        "type": 0
+      },
+      "hex": "000000000000000000000000000000007b2274223a227374617473222c22747261636b73223a5b7b226964223a312c22736571223a3132302c226465636f646564223a3131382c22736b6970706564223a327d2c7b226964223a322c22736571223a3233302c226465636f646564223a3233302c22736b6970706564223a307d5d2c226275666665724d73223a34352c226465636f64654d73223a362c226c6174656e63794d73223a3134327d",
+      "json": {
+        "bufferMs": 45,
+        "decodeMs": 6,
+        "latencyMs": 142,
+        "t": "stats",
+        "tracks": [
+          {
+            "decoded": 118,
+            "id": 1,
+            "seq": 120,
+            "skipped": 2
+          },
+          {
+            "decoded": 230,
+            "id": 2,
+            "seq": 230,
+            "skipped": 0
+          }
+        ]
+      },
+      "name": "stats"
+    },
+    {
+      "description": "keyframe request for track 1",
+      "header": {
+        "flags": 0,
+        "pts": 0,
+        "seq": 0,
+        "track": 0,
+        "type": 0
+      },
+      "hex": "000000000000000000000000000000007b2274223a226b65796672616d65222c22747261636b223a317d",
+      "json": {
+        "t": "keyframe",
+        "track": 1
+      },
+      "name": "keyframe"
+    },
+    {
+      "description": "fatal authentication error",
+      "header": {
+        "flags": 0,
+        "pts": 0,
+        "seq": 0,
+        "track": 0,
+        "type": 0
+      },
+      "hex": "000000000000000000000000000000007b2274223a226572726f72222c22636f6465223a313030312c226d657373616765223a2261757468656e7469636174696f6e206661696c6564222c22666174616c223a747275657d",
+      "json": {
+        "code": 1001,
+        "fatal": true,
+        "message": "authentication failed",
+        "t": "error"
+      },
+      "name": "error-fatal"
+    },
+    {
+      "description": "bye with reason",
+      "header": {
+        "flags": 0,
+        "pts": 0,
+        "seq": 0,
+        "track": 0,
+        "type": 0
+      },
+      "hex": "000000000000000000000000000000007b2274223a22627965222c22726561736f6e223a22757365722073746f70706564227d",
+      "json": {
+        "reason": "user stopped",
+        "t": "bye"
+      },
+      "name": "bye"
+    },
+    {
+      "description": "bye without reason",
+      "header": {
+        "flags": 0,
+        "pts": 0,
+        "seq": 0,
+        "track": 0,
+        "type": 0
+      },
+      "hex": "000000000000000000000000000000007b2274223a22627965227d",
+      "json": {
+        "t": "bye"
+      },
+      "name": "bye-no-reason"
+    },
+    {
+      "description": "H.264 SPS and PPS, CONFIG",
+      "header": {
+        "flags": 2,
+        "pts": 1000000,
+        "seq": 0,
+        "track": 1,
+        "type": 1
+      },
+      "hex": "010201000000000000000000000f424000000001676400280000000168ee3c80",
+      "name": "video-config"
+    },
+    {
+      "description": "IDR frame, KEY",
+      "header": {
+        "flags": 1,
+        "pts": 1000000,
+        "seq": 1,
+        "track": 1,
+        "type": 1
+      },
+      "hex": "010101000000000100000000000f42400000000165888400",
+      "name": "video-key"
+    },
+    {
+      "description": "P frame, no flags, seq and pts near their maxima",
+      "header": {
+        "flags": 0,
+        "pts": 9007199254740991,
+        "seq": 4294967295,
+        "track": 1,
+        "type": 1
+      },
+      "hex": "01000100ffffffff001fffffffffffff00000001419a02",
+      "name": "video-delta"
+    },
+    {
+      "description": "raw AAC frame, KEY",
+      "header": {
+        "flags": 1,
+        "pts": 1021333,
+        "seq": 5,
+        "track": 2,
+        "type": 2
+      },
+      "hex": "020102000000000500000000000f959521100460",
+      "name": "audio-frame"
+    },
+    {
+      "description": "AudioSpecificConfig for AAC-LC 48 kHz stereo, CONFIG",
+      "header": {
+        "flags": 2,
+        "pts": 1000000,
+        "seq": 0,
+        "track": 2,
+        "type": 2
+      },
+      "hex": "020202000000000000000000000f42401190",
+      "name": "audio-config"
+    }
+  ],
+  "protocolVersion": "0.1",
+  "rejected": [
+    {
+      "description": "15 bytes, shorter than a header",
+      "expect": "error-1003",
+      "hex": "000000000000000000000000000000",
+      "name": "truncated-header"
+    },
+    {
+      "description": "control payload is a JSON array",
+      "expect": "error-1003",
+      "hex": "000000000000000000000000000000005b312c325d",
+      "name": "json-not-object"
+    },
+    {
+      "description": "control object without t",
+      "expect": "error-1003",
+      "hex": "000000000000000000000000000000007b2273656c6563744964223a317d",
+      "name": "missing-t"
+    },
+    {
+      "description": "integer equal to 2^53",
+      "expect": "error-1003",
+      "hex": "000000000000000000000000000000007b2274223a2270696e67222c226964223a312c227430223a393030373139393235343734303939327d",
+      "name": "ping-integer-2-pow-53"
+    },
+    {
+      "description": "track id 0",
+      "expect": "error-1003",
+      "hex": "000000000000000000000000000000007b2274223a226b65796672616d65222c22747261636b223a307d",
+      "name": "keyframe-track-zero"
+    },
+    {
+      "description": "mac of 16 bytes",
+      "expect": "error-1003",
+      "hex": "000000000000000000000000000000007b2274223a2261757468222c226d6163223a22414141414141414141414141414141414141414141413d3d227d",
+      "name": "auth-short-mac"
+    },
+    {
+      "description": "message type 0x80",
+      "expect": "skip",
+      "hex": "8000000000000000000000000000000076656e646f72",
+      "name": "unknown-type"
+    },
+    {
+      "description": "control name x-vendor",
+      "expect": "skip",
+      "hex": "000000000000000000000000000000007b2274223a22782d76656e646f72222c2261223a317d",
+      "name": "unknown-control"
+    },
+    {
+      "description": "ready with an extra field",
+      "expect": "accept",
+      "hex": "000000000000000000000000000000007b2274223a227265616479222c2273656c6563744964223a312c22782d6578747261223a747275657d",
+      "name": "unknown-field"
+    },
+    {
+      "description": "keyframe with reserved byte and flag bits set",
+      "expect": "accept",
+      "hex": "00f800ff0000000000000000000000007b2274223a226b65796672616d65222c22747261636b223a317d",
+      "name": "reserved-bits"
+    }
+  ],
+  "sessions": [
+    {
+      "description": "Handshake, select, streaming with stats and heartbeat, a congestion drop with re-key, and bye. Replay one side by feeding it the steps addressed to it and checking that what it sends matches the steps it sent.",
+      "name": "full-session",
+      "sink": {
+        "audio": [
+          {
+            "channels": 2,
+            "codec": "aac-lc",
+            "rates": [
+              48000
+            ]
+          }
+        ],
+        "audioBitrate": 128000,
+        "features": [
+          "stats"
+        ],
+        "maxBitrate": 12000000,
+        "minBitrate": 1000000,
+        "name": "Living room TV",
+        "nonce": "w8PDw8PDw8PDw8PDw8PDww==",
+        "role": "sink",
+        "session": "3f2a9c0e4b7d1a6f8e5c2b9d0a7f4e1c",
+        "startBitrate": 6000000,
+        "targetDelayMs": 40,
+        "token": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+        "video": [
+          {
+            "codec": "h264",
+            "level": "4.0",
+            "maxFps": 30,
+            "maxHeight": 1080,
+            "maxWidth": 1920,
+            "profile": "high"
+          }
+        ]
+      },
+      "source": {
+        "audio": [
+          {
+            "channels": 2,
+            "codec": "aac-lc",
+            "rates": [
+              48000
+            ]
+          }
+        ],
+        "audioBitrate": 128000,
+        "features": [
+          "stats"
+        ],
+        "maxBitrate": 12000000,
+        "minBitrate": 1000000,
+        "name": "Pixel phone",
+        "nonce": "WlpaWlpaWlpaWlpaWlpaWg==",
+        "role": "source",
+        "session": "3f2a9c0e4b7d1a6f8e5c2b9d0a7f4e1c",
+        "startBitrate": 6000000,
+        "targetDelayMs": 40,
+        "token": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+        "video": [
+          {
+            "codec": "h264",
+            "level": "4.0",
+            "maxFps": 30,
+            "maxHeight": 1080,
+            "maxWidth": 1920,
+            "profile": "high"
+          }
+        ]
+      },
+      "steps": [
+        {
+          "atUs": 1000000,
+          "do": "open"
+        },
+        {
+          "atUs": 1000000,
+          "from": "source",
+          "hex": "000000000000000000000000000000007b2274223a2268656c6c6f222c22766572223a22302e31222c22726f6c65223a22736f75726365222c226e616d65223a22506978656c2070686f6e65222c226e6f6e6365223a22576c7061576c7061576c7061576c7061576c706157673d3d222c2273657373696f6e223a223366326139633065346237643161366638653563326239643061376634653163222c22766964656f223a5b7b22636f646563223a2268323634222c2270726f66696c65223a2268696768222c226c6576656c223a22342e30222c226d61785769647468223a313932302c226d6178486569676874223a313038302c226d6178467073223a33307d5d2c22617564696f223a5b7b22636f646563223a226161632d6c63222c227261746573223a5b34383030305d2c226368616e6e656c73223a327d5d2c226665617475726573223a5b227374617473225d7d"
+        },
+        {
+          "atUs": 1000000,
+          "from": "sink",
+          "hex": "000000000000000000000000000000007b2274223a2268656c6c6f222c22766572223a22302e31222c22726f6c65223a2273696e6b222c226e616d65223a224c6976696e6720726f6f6d205456222c226e6f6e6365223a22773850447738504477385044773850447738504477773d3d222c2273657373696f6e223a223366326139633065346237643161366638653563326239643061376634653163222c22766964656f223a5b7b22636f646563223a2268323634222c2270726f66696c65223a2268696768222c226c6576656c223a22342e30222c226d61785769647468223a313932302c226d6178486569676874223a313038302c226d6178467073223a33307d5d2c22617564696f223a5b7b22636f646563223a226161632d6c63222c227261746573223a5b34383030305d2c226368616e6e656c73223a327d5d2c226665617475726573223a5b227374617473225d7d"
+        },
+        {
+          "atUs": 1000000,
+          "from": "sink",
+          "hex": "000000000000000000000000000000007b2274223a2261757468222c226d6163223a2275346d3437417355307a52316b4c4c5676546533565978315a4764726878705064656f31622f66676a6a553d227d"
+        },
+        {
+          "atUs": 1000000,
+          "from": "source",
+          "hex": "000000000000000000000000000000007b2274223a2261757468222c226d6163223a2245664a6254337a57723071425435583377614d2b473144504c4331395a37374e4e74516a5a787774686a773d227d"
+        },
+        {
+          "atUs": 1000000,
+          "from": "source",
+          "hex": "000000000000000000000000000000007b2274223a2273656c656374222c2273656c6563744964223a312c2274617267657444656c61794d73223a34302c22747261636b73223a5b7b226b696e64223a22766964656f222c226964223a312c22636f646563223a2268323634222c2270726f66696c65223a2268696768222c227769647468223a313932302c22686569676874223a313038302c22667073223a33302c2262697472617465223a363030303030307d2c7b226b696e64223a22617564696f222c226964223a322c22636f646563223a226161632d6c63222c2272617465223a34383030302c226368616e6e656c73223a322c2262697472617465223a3132383030307d5d7d"
+        },
+        {
+          "atUs": 1000000,
+          "do": "ready",
+          "selectId": 1
+        },
+        {
+          "atUs": 1000000,
+          "from": "sink",
+          "hex": "000000000000000000000000000000007b2274223a227265616479222c2273656c6563744964223a317d"
+        },
+        {
+          "atUs": 1000000,
+          "do": "send",
+          "flags": 2,
+          "payload": "000000016764",
+          "pts": 2000000,
+          "track": 1
+        },
+        {
+          "atUs": 1000000,
+          "do": "send",
+          "flags": 2,
+          "payload": "1190",
+          "pts": 2000000,
+          "track": 2
+        },
+        {
+          "atUs": 1000000,
+          "do": "send",
+          "flags": 1,
+          "payload": "000000016588",
+          "pts": 2000000,
+          "track": 1
+        },
+        {
+          "atUs": 1000000,
+          "from": "source",
+          "hex": "010201000000000000000000001e8480000000016764"
+        },
+        {
+          "atUs": 1000000,
+          "from": "source",
+          "hex": "020202000000000000000000001e84801190"
+        },
+        {
+          "atUs": 1000000,
+          "from": "source",
+          "hex": "010101000000000100000000001e8480000000016588"
+        },
+        {
+          "atUs": 1033000,
+          "do": "timeout"
+        },
+        {
+          "atUs": 1033000,
+          "from": "source",
+          "hex": "000000000000000000000000000000007b2274223a2270696e67222c226964223a312c227430223a313033333030307d"
+        },
+        {
+          "atUs": 1033000,
+          "from": "sink",
+          "hex": "000000000000000000000000000000007b2274223a2270696e67222c226964223a312c227430223a313033333030307d"
+        },
+        {
+          "atUs": 1033000,
+          "from": "sink",
+          "hex": "000000000000000000000000000000007b2274223a22706f6e67222c226964223a312c227430223a313033333030302c227431223a313033333030307d"
+        },
+        {
+          "atUs": 1033000,
+          "from": "source",
+          "hex": "000000000000000000000000000000007b2274223a22706f6e67222c226964223a312c227430223a313033333030302c227431223a313033333030307d"
+        },
+        {
+          "atUs": 1033000,
+          "do": "send",
+          "flags": 0,
+          "payload": "000000014100",
+          "pts": 2033333,
+          "track": 1
+        },
+        {
+          "atUs": 1033000,
+          "do": "send",
+          "flags": 1,
+          "payload": "2100",
+          "pts": 2033333,
+          "track": 2
+        },
+        {
+          "atUs": 1033000,
+          "from": "source",
+          "hex": "010001000000000200000000001f06b5000000014100"
+        },
+        {
+          "atUs": 1033000,
+          "from": "source",
+          "hex": "020102000000000100000000001f06b52100"
+        },
+        {
+          "atUs": 1066000,
+          "do": "timeout"
+        },
+        {
+          "atUs": 1066000,
+          "do": "send",
+          "flags": 0,
+          "payload": "000000014101",
+          "pts": 2066666,
+          "track": 1
+        },
+        {
+          "atUs": 1066000,
+          "do": "send",
+          "flags": 1,
+          "payload": "2101",
+          "pts": 2066666,
+          "track": 2
+        },
+        {
+          "atUs": 1066000,
+          "from": "source",
+          "hex": "010001000000000300000000001f88ea000000014101"
+        },
+        {
+          "atUs": 1066000,
+          "from": "source",
+          "hex": "020102000000000200000000001f88ea2101"
+        },
+        {
+          "atUs": 1099000,
+          "do": "timeout"
+        },
+        {
+          "atUs": 1099000,
+          "do": "send",
+          "flags": 0,
+          "payload": "000000014102",
+          "pts": 2099999,
+          "track": 1
+        },
+        {
+          "atUs": 1099000,
+          "do": "send",
+          "flags": 1,
+          "payload": "2102",
+          "pts": 2099999,
+          "track": 2
+        },
+        {
+          "atUs": 1099000,
+          "from": "source",
+          "hex": "01000100000000040000000000200b1f000000014102"
+        },
+        {
+          "atUs": 1099000,
+          "from": "source",
+          "hex": "02010200000000030000000000200b1f2102"
+        },
+        {
+          "atUs": 1132000,
+          "do": "timeout"
+        },
+        {
+          "atUs": 1132000,
+          "do": "send",
+          "flags": 0,
+          "payload": "000000014103",
+          "pts": 2133332,
+          "track": 1
+        },
+        {
+          "atUs": 1132000,
+          "do": "send",
+          "flags": 1,
+          "payload": "2103",
+          "pts": 2133332,
+          "track": 2
+        },
+        {
+          "atUs": 1132000,
+          "from": "source",
+          "hex": "01000100000000050000000000208d54000000014103"
+        },
+        {
+          "atUs": 1132000,
+          "from": "source",
+          "hex": "02010200000000040000000000208d542103"
+        },
+        {
+          "atUs": 1165000,
+          "do": "timeout"
+        },
+        {
+          "atUs": 1165000,
+          "do": "send",
+          "flags": 0,
+          "payload": "000000014104",
+          "pts": 2166665,
+          "track": 1
+        },
+        {
+          "atUs": 1165000,
+          "do": "send",
+          "flags": 1,
+          "payload": "2104",
+          "pts": 2166665,
+          "track": 2
+        },
+        {
+          "atUs": 1165000,
+          "from": "source",
+          "hex": "01000100000000060000000000210f89000000014104"
+        },
+        {
+          "atUs": 1165000,
+          "from": "source",
+          "hex": "02010200000000050000000000210f892104"
+        },
+        {
+          "atUs": 1198000,
+          "do": "timeout"
+        },
+        {
+          "atUs": 1198000,
+          "do": "send",
+          "flags": 0,
+          "payload": "000000014105",
+          "pts": 2199998,
+          "track": 1
+        },
+        {
+          "atUs": 1198000,
+          "do": "send",
+          "flags": 1,
+          "payload": "2105",
+          "pts": 2199998,
+          "track": 2
+        },
+        {
+          "atUs": 1198000,
+          "from": "source",
+          "hex": "010001000000000700000000002191be000000014105"
+        },
+        {
+          "atUs": 1198000,
+          "from": "source",
+          "hex": "020102000000000600000000002191be2105"
+        },
+        {
+          "atUs": 2198000,
+          "do": "timeout"
+        },
+        {
+          "atUs": 2198000,
+          "from": "source",
+          "hex": "000000000000000000000000000000007b2274223a2270696e67222c226964223a322c227430223a323139383030307d"
+        },
+        {
+          "atUs": 2198000,
+          "from": "sink",
+          "hex": "000000000000000000000000000000007b2274223a2270696e67222c226964223a322c227430223a323139383030307d"
+        },
+        {
+          "atUs": 2198000,
+          "from": "sink",
+          "hex": "000000000000000000000000000000007b2274223a227374617473222c22747261636b73223a5b7b226964223a312c22736571223a372c226465636f646564223a382c22736b6970706564223a307d2c7b226964223a322c22736571223a362c226465636f646564223a372c22736b6970706564223a307d5d2c226275666665724d73223a302c226465636f64654d73223a302c226c6174656e63794d73223a307d"
+        },
+        {
+          "atUs": 2198000,
+          "from": "sink",
+          "hex": "000000000000000000000000000000007b2274223a22706f6e67222c226964223a322c227430223a323139383030302c227431223a323139383030307d"
+        },
+        {
+          "atUs": 2198000,
+          "from": "source",
+          "hex": "000000000000000000000000000000007b2274223a22706f6e67222c226964223a322c227430223a323139383030302c227431223a323139383030307d"
+        },
+        {
+          "atUs": 2198000,
+          "do": "send",
+          "flags": 0,
+          "payload": "000000014110",
+          "pts": 2199998,
+          "track": 1
+        },
+        {
+          "atUs": 2358000,
+          "do": "send",
+          "flags": 0,
+          "payload": "000000014111",
+          "pts": 2359998,
+          "track": 1
+        },
+        {
+          "atUs": 2358000,
+          "do": "send",
+          "flags": 1,
+          "payload": "000000016599",
+          "pts": 2365998,
+          "track": 1
+        },
+        {
+          "atUs": 2358000,
+          "from": "source",
+          "hex": "010101000000000a0000000000241a2e000000016599"
+        },
+        {
+          "atUs": 2558000,
+          "do": "timeout"
+        },
+        {
+          "atUs": 2558000,
+          "from": "sink",
+          "hex": "000000000000000000000000000000007b2274223a227374617473222c22747261636b73223a5b7b226964223a312c22736571223a31302c226465636f646564223a392c22736b6970706564223a307d2c7b226964223a322c22736571223a362c226465636f646564223a372c22736b6970706564223a307d5d2c226275666665724d73223a302c226465636f64654d73223a302c226c6174656e63794d73223a307d"
+        },
+        {
+          "atUs": 2558000,
+          "do": "close",
+          "reason": "user stopped"
+        },
+        {
+          "atUs": 2558000,
+          "from": "source",
+          "hex": "000000000000000000000000000000007b2274223a22627965222c22726561736f6e223a22757365722073746f70706564227d"
+        }
+      ]
+    }
+  ]
+}

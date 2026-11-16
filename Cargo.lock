@@ -233,6 +233,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "kastio-vectors"
+version = "0.0.0"
+dependencies = [
+ "kastio-proto",
+ "serde_json",
+]
+
+[[package]]
 name = "kastio-wasm"
 version = "0.0.0"
 dependencies = [

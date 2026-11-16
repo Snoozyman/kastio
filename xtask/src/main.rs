@@ -152,11 +152,18 @@ fn header() -> Result {
 }
 
 fn vectors() -> Result {
-    Err(
-        "no vector generator yet: it arrives in the protocol core phase, \
-         and runs only after a spec change is approved"
-            .into(),
-    )
+    let out = root().join("spec/vectors/vectors.json");
+    run(
+        Command::new(env::var("CARGO").unwrap_or_else(|_| "cargo".into()))
+            .args(["run", "--quiet", "--locked", "-p", "kastio-vectors", "--"])
+            .arg(&out)
+            .current_dir(root()),
+    )?;
+    println!(
+        "wrote {}; commit it together with the approved spec change",
+        out.display()
+    );
+    Ok(())
 }
 
 /// Fails if the checked-in `kastio.h` differs from what cbindgen generates.
