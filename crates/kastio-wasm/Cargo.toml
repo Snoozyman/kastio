@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+[package]
+name = "kastio-wasm"
+description = "WebAssembly build of the Kastio protocol core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+kastio-proto.workspace = true
+wasm-bindgen.workspace = true
+
+[lints]
+workspace = true
