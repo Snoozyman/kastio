@@ -99,7 +99,7 @@ Dependencies point downward only: apps → bindings → crates → `kastio-proto
 ## Hard rules for the Rust code
 
 - `kastio-proto` is sans-I/O. It must not depend on `tokio`, open sockets, spawn threads, or read the clock. Time is passed in as an argument. It must compile for `wasm32-unknown-unknown`.
-- `unsafe` is allowed only in `kastio-ffi` and the JNI wrapper. Every `unsafe` block has a `// SAFETY:` comment.
+- `unsafe` is allowed only in `kastio-ffi`, the JNI wrapper, and the native webOS receiver's `ndl.rs` and `sdl.rs` (runtime-loaded system libraries). Every `unsafe` block has a `// SAFETY:` comment.
 - No panic may cross the FFI boundary. Every exported function wraps its body in `catch_unwind` and returns a status code.
 - No `unwrap`, `expect` or `panic!` in library code paths that handle input from the network or from the host app. Malformed input is an error value, never a crash.
 - Every wire-format change comes with updated golden vectors in `spec/` and a spec edit in the same commit, and only after the user has approved it.
@@ -120,6 +120,7 @@ Dependencies point downward only: apps → bindings → crates → `kastio-proto
 cargo xtask check      fmt, clippy, tests, kastio.h freshness, C smoke test (ASan), licences
 cargo xtask android    native libraries for all ABIs, the AAR and the debug APK (with lint)
 cargo xtask webos      WebAssembly module plus the .ipk
+cargo xtask webos-native  native receiver for webOS TVs plus its .ipk (webOS toolchain required)
 cargo xtask header     regenerate kastio.h with cbindgen
 cargo xtask valgrind   run the C smoke test against kastio.h under valgrind
 cargo xtask vectors    regenerate golden vectors (requires an approved spec change)

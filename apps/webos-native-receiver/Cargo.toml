@@ -1,0 +1,28 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+[package]
+name = "kastio-webos-native-receiver"
+description = "Native low-latency Kastio receiver for LG webOS TVs (NDL DirectMedia)"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license = "GPL-3.0-or-later"
+publish = false
+
+[[bin]]
+name = "kastio-receiver"
+path = "src/main.rs"
+
+[dependencies]
+kastio-proto.workspace = true
+kastio-transport = { path = "../../crates/kastio-transport" }
+libloading = "0.8"
+serde_json = "1"
+symphonia-codec-aac = "0.6"
+symphonia-core = "0.6"
+tokio = { version = "1.54", features = ["rt", "macros", "time"] }
+
+[dev-dependencies]
+kastio-media = { path = "../../crates/kastio-media" }
+
+[lints]
+workspace = true

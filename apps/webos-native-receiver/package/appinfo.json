@@ -1,0 +1,11 @@
+{
+  "id": "app.kastio.receiver.native",
+  "version": "0.1.0",
+  "vendor": "Kastio",
+  "type": "native",
+  "main": "bin/kastio-receiver",
+  "title": "Kastio",
+  "icon": "icon.png",
+  "largeIcon": "largeIcon.png",
+  "iconColor": "#1A9E8F"
+}

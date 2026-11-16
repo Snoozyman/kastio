@@ -36,6 +36,15 @@ The MVP is done when a user taps a Quick Settings tile on an Android phone and t
 - WebCodecs playback, Opus, HEVC
 - Payload encryption and PIN pairing
 
+### Scope change: native receiver for webOS 22 (approved 2026-11-16)
+
+Measured in the webOS phase on a webOS TV 22: the MSE pipeline holds about 0.85 s of media before it plays and rebuilds that buffer after every seek, and it stalls on playbackRate changes and on SourceBuffer.remove(). End-to-end latency with the MSE receiver is about 0.9 s, far above the 150 ms target, and nothing in the page can lower it.
+
+- A native receiver, `apps/webos-native-receiver`, joins the MVP. It is a Rust binary for 32-bit ARM that runs the same core and transport as a sink, decodes H.264 through LG's NDL DirectMedia API and AAC in software to PCM for NDL, and opens SDL2 and NDL from the TV's own libraries at runtime. It installs through Developer Mode or Homebrew Channel, like the web receiver.
+- The web receiver stays as the fallback for TVs where the native one cannot run.
+- WebCodecs playback for webOS 24 and later stays after the MVP: there is no webOS 24 TV to test on.
+- The AAC decoder is Symphonia (MPL-2.0), used only by the native receiver under `apps/`.
+
 ### Android app
 
 The app has two surfaces and nothing else: a tile in the Quick Settings panel, where the built-in cast button lives, and one settings screen.

@@ -1,0 +1,213 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! Kastio native receiver for LG webOS TVs.
+//!
+//! The session runs on its own thread with the Rust core and transport as a
+//! sink, and feeds video straight to NDL as it arrives and audio after
+//! decoding AAC to PCM. The main thread owns the SDL window and the remote.
+
+mod audio;
+mod launch;
+mod log;
+mod ndl;
+mod sdl;
+
+use std::process::ExitCode;
+use std::sync::mpsc;
+use std::thread;
+use std::time::{Duration, Instant};
+
+use kastio_proto::congestion::BitrateLimits;
+use kastio_proto::control::{AudioCapability, Track, VideoCapability};
+use kastio_proto::negotiate::Capabilities;
+use kastio_proto::session::FEATURE_STATS;
+use kastio_proto::{Config, Event, Flags, Role, Token};
+use kastio_transport::{Handle, random_nonce, uri};
+
+use crate::audio::{AacDecoder, to_s16le};
+use crate::launch::LaunchParams;
+use crate::log::log;
+use crate::ndl::Ndl;
+use crate::sdl::{Input, Sdl};
+
+const DEFAULT_APP_ID: &str = "app.kastio.receiver.native";
+
+fn sink_config(params: &LaunchParams) -> Result<Config, String> {
+    let target = uri::parse(&params.uri).map_err(|e| e.to_string())?;
+    let video = |profile: &str| VideoCapability {
+        codec: "h264".into(),
+        profile: Some(profile.into()),
+        level: None,
+        max_width: 1920,
+        max_height: 1080,
+        max_fps: 60,
+    };
+    Ok(Config {
+        role: Role::Sink,
+        name: "LG TV".into(),
+        token: Token::from_base64url(&params.token).map_err(|e| e.to_string())?,
+        session: target.session,
+        nonce: random_nonce().map_err(|e| e.to_string())?,
+        capabilities: Capabilities {
+            video: vec![video("high"), video("baseline")],
+            audio: vec![AudioCapability {
+                codec: "aac-lc".into(),
+                rates: vec![48_000],
+                channels: 2,
+            }],
+        },
+        features: vec![FEATURE_STATS.into()],
+        bitrate: BitrateLimits::default(),
+        audio_bitrate: 0,
+        target_delay_ms: 0,
+    })
+}
+
+/// Converts a source timestamp to the unit NDL is fed, relative to the first.
+fn scale_pts(unit: &str, pts_us: u64, origin_us: u64) -> i64 {
+    let rel = i64::try_from(pts_us.saturating_sub(origin_us)).unwrap_or(i64::MAX);
+    match unit {
+        "ns" => rel.saturating_mul(1000),
+        "ms" => rel / 1000,
+        "zero" => 0,
+        _ => rel,
+    }
+}
+
+/// Runs one cast. Sends the handle to the main thread once connected.
+fn run_session(
+    params: &LaunchParams,
+    app_id: &str,
+    handles: &mpsc::Sender<Handle>,
+) -> Result<(), String> {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|e| e.to_string())?;
+    rt.block_on(async {
+        let config = sink_config(params)?;
+        let (handle, mut events) = kastio_transport::connect(&params.uri, config)
+            .await
+            .map_err(|e| e.to_string())?;
+        let _ = handles.send(handle.clone());
+        log!("connected to {}", params.uri);
+        let mut ndl = Ndl::open(app_id).map_err(|e| e.to_string())?;
+        let mut aac: Option<AacDecoder> = None;
+        let mut origin: Option<u64> = None;
+        let (mut video_track, mut audio_track) = (0u8, 0u8);
+        let (mut video_frames, mut audio_frames, mut errors) = (0u64, 0u64, 0u64);
+        let mut last_report = Instant::now();
+        while let Some(event) = events.recv().await {
+            match event {
+                Event::Select(select) => {
+                    for track in &select.tracks {
+                        match track {
+                            Track::Video(v) => {
+                                video_track = v.id;
+                                let (w, h) = (
+                                    i32::try_from(v.width).unwrap_or(1920),
+                                    i32::try_from(v.height).unwrap_or(1080),
+                                );
+                                ndl.load(w, h).map_err(|e| e.to_string())?;
+                                log!("ndl loaded {w}x{h} h264 + pcm 48k stereo");
+                            }
+                            Track::Audio(a) => audio_track = a.id,
+                        }
+                    }
+                    handle.ready(select.select_id).map_err(|e| e.to_string())?;
+                }
+                Event::Frame {
+                    header, payload, ..
+                } => {
+                    let origin = *origin.get_or_insert(header.pts);
+                    let pts = scale_pts(&params.pts_unit, header.pts, origin);
+                    let config = header.flags.contains(Flags::CONFIG);
+                    if header.track == video_track {
+                        video_frames += 1;
+                        if let Err(e) = ndl.video(&payload, pts) {
+                            errors += 1;
+                            if errors < 20 {
+                                log!("video: {e}");
+                            }
+                        }
+                    } else if header.track == audio_track {
+                        if config {
+                            aac = AacDecoder::new(&payload)
+                                .map_err(|e| log!("aac config: {e}"))
+                                .ok();
+                        } else if let Some(decoder) = aac.as_mut() {
+                            audio_frames += 1;
+                            match decoder.decode(&payload) {
+                                Ok(pcm) => {
+                                    if let Err(e) = ndl.audio(&to_s16le(pcm), pts) {
+                                        errors += 1;
+                                        if errors < 20 {
+                                            log!("audio: {e}");
+                                        }
+                                    }
+                                }
+                                Err(e) => log!("aac decode: {e}"),
+                            }
+                        }
+                    }
+                }
+                Event::StateChanged(state) => log!("state {state:?}"),
+                Event::Closed(reason) => {
+                    log!("closed: {reason:?}");
+                    break;
+                }
+                _ => {}
+            }
+            if last_report.elapsed() > Duration::from_secs(2) {
+                last_report = Instant::now();
+                let s = handle.stats();
+                log!(
+                    "video {video_frames} audio {audio_frames} errors {errors} rtt {:?}",
+                    s.rtt
+                );
+            }
+        }
+        Ok(())
+    })
+}
+
+fn main() -> ExitCode {
+    let argv1 = std::env::args().nth(1);
+    log!("start, argv[1] present: {}", argv1.is_some());
+    let app_id = std::env::var("APPID").unwrap_or_else(|_| DEFAULT_APP_ID.into());
+    let window = match Sdl::open("Kastio") {
+        Ok(w) => w,
+        Err(e) => {
+            log!("sdl: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let Some(params) = launch::parse(argv1.as_deref()) else {
+        log!("no cast in launch parameters; closing");
+        thread::sleep(Duration::from_secs(3));
+        return ExitCode::SUCCESS;
+    };
+    let (tx, rx) = mpsc::channel();
+    let session = thread::spawn(move || {
+        if let Err(e) = run_session(&params, &app_id, &tx) {
+            log!("session failed: {e}");
+        }
+    });
+    let mut handle: Option<Handle> = None;
+    while !session.is_finished() {
+        if handle.is_none() {
+            handle = rx.try_recv().ok();
+        }
+        if window.poll() == Some(Input::Exit) {
+            log!("exit requested");
+            if let Some(h) = &handle {
+                h.close(Some("closed on the TV".into()));
+            }
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    let _ = session.join();
+    drop(window);
+    log!("exit");
+    ExitCode::SUCCESS
+}

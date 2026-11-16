@@ -18,4 +18,15 @@ allow = [
 ]
 confidence-threshold = 0.9
 # Allowances above are kept for dependencies that later phases add.
+#
+# Exceptions apply only to the GPL native receiver under apps/: its AAC
+# decoder (Symphonia, MPL-2.0) and the receiver crate itself. Nothing under
+# crates/ or bindings/ may use them.
+exceptions = [
+    { allow = ["GPL-3.0-or-later"], crate = "kastio-webos-native-receiver" },
+    { allow = ["MPL-2.0"], crate = "symphonia-core" },
+    { allow = ["MPL-2.0"], crate = "symphonia-codec-aac" },
+    { allow = ["MPL-2.0"], crate = "symphonia-common" },
+    { allow = ["MPL-2.0"], crate = "symphonia-metadata" },
+]
 unused-allowed-license = "allow"

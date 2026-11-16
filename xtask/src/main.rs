@@ -20,6 +20,7 @@ tasks:
   check     fmt, clippy and tests for the whole workspace, header and licence checks
   android   native libraries for all Android ABIs, the AAR and the debug APK
   webos     WebAssembly module plus the .ipk
+  webos-native  native receiver for webOS TVs plus its .ipk (needs the webOS toolchain)
   header    regenerate crates/kastio-ffi/include/kastio.h with cbindgen
   vectors   regenerate golden vectors (requires an approved spec change)
   valgrind  run the C smoke test under valgrind";
@@ -38,6 +39,7 @@ fn main() -> ExitCode {
         Some("check") => check(),
         Some("android") => android(),
         Some("webos") => webos(),
+        Some("webos-native") => webos_native(),
         Some("header") => header(),
         Some("vectors") => vectors(),
         Some("valgrind") => c_smoke(&["valgrind", "--error-exitcode=9", "--leak-check=full"]),
@@ -198,6 +200,86 @@ fn webos() -> Result {
     run(Command::new("npm")
         .args(["run", "package"])
         .current_dir(&app))
+}
+
+/// Rust target of the TVs' 32-bit ARM soft-float userland.
+const WEBOS_TARGET: &str = "armv7-unknown-linux-gnueabi";
+
+/// Builds the native receiver and packages it.
+///
+/// Needs the webOS Homebrew toolchain (buildroot-nc4,
+/// arm-webos-linux-gnueabi) in `KASTIO_WEBOS_TOOLCHAIN`, and the TV's own
+/// glibc in `KASTIO_WEBOS_SYSROOT_LIB`: the toolchain's glibc 2.12 is older
+/// than Rust's standard library needs (2.17), while webOS 22 ships 2.31. See
+/// apps/webos-native-receiver/README.md.
+fn webos_native() -> Result {
+    let root = root();
+    let cache = env::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_default()
+        .join(".cache/kastio");
+    let toolchain = env::var_os("KASTIO_WEBOS_TOOLCHAIN").map_or_else(
+        || cache.join("webos-toolchain/arm-webos-linux-gnueabi_sdk-buildroot"),
+        PathBuf::from,
+    );
+    let libs = env::var_os("KASTIO_WEBOS_SYSROOT_LIB")
+        .map_or_else(|| cache.join("webos-sysroot/lib"), PathBuf::from);
+    let gcc = toolchain.join("bin/arm-webos-linux-gnueabi-gcc");
+    if !gcc.exists() {
+        return Err(format!("webOS toolchain not found at {}", toolchain.display()).into());
+    }
+    if !libs.join("libc.so").exists() {
+        return Err(format!("TV glibc link folder not found at {}", libs.display()).into());
+    }
+    let flags = format!(
+        "-C link-arg=-L{0} -C link-arg=-Wl,-rpath-link,{0}",
+        libs.display()
+    );
+    run(
+        Command::new(env::var("CARGO").unwrap_or_else(|_| "cargo".into()))
+            .args([
+                "build",
+                "--release",
+                "--locked",
+                "--target",
+                WEBOS_TARGET,
+                "-p",
+                "kastio-webos-native-receiver",
+            ])
+            .env("CARGO_TARGET_ARMV7_UNKNOWN_LINUX_GNUEABI_LINKER", &gcc)
+            .env("CARGO_TARGET_ARMV7_UNKNOWN_LINUX_GNUEABI_RUSTFLAGS", flags)
+            .current_dir(&root),
+    )?;
+
+    let app = root.join("target/webos-native/app");
+    if app.exists() {
+        fs::remove_dir_all(&app)?;
+    }
+    fs::create_dir_all(app.join("bin"))?;
+    for entry in fs::read_dir(root.join("apps/webos-native-receiver/package"))? {
+        let path = entry?.path();
+        if let Some(name) = path.file_name() {
+            fs::copy(&path, app.join(name))?;
+        }
+    }
+    let binary = root
+        .join("target")
+        .join(WEBOS_TARGET)
+        .join("release/kastio-receiver");
+    fs::copy(binary, app.join("bin/kastio-receiver"))?;
+    // ares-package comes with the web receiver's npm dev dependencies.
+    let web = root.join("apps/webos-receiver");
+    if !web.join("node_modules").exists() {
+        run(Command::new("npm")
+            .args(["ci", "--no-audit", "--no-fund"])
+            .current_dir(&web))?;
+    }
+    run(Command::new("npx")
+        .args(["ares-package"])
+        .arg(&app)
+        .arg("--outdir")
+        .arg(root.join("dist"))
+        .current_dir(&web))
 }
 
 fn header() -> Result {
