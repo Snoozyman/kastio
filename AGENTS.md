@@ -118,7 +118,7 @@ Dependencies point downward only: apps → bindings → crates → `kastio-proto
 
 ```
 cargo xtask check      fmt, clippy, tests, kastio.h freshness, C smoke test (ASan), licences
-cargo xtask android    native libraries for all ABIs plus the AAR
+cargo xtask android    native libraries for all ABIs, the AAR and the debug APK (with lint)
 cargo xtask webos      WebAssembly module plus the .ipk
 cargo xtask header     regenerate kastio.h with cbindgen
 cargo xtask valgrind   run the C smoke test against kastio.h under valgrind

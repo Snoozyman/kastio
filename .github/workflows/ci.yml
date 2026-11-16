@@ -61,8 +61,10 @@ jobs:
           ANDROID_NDK_HOME: ${{ env.ANDROID_NDK_LATEST_HOME }}
       - uses: actions/upload-artifact@v7
         with:
-          name: kastio-aar
-          path: bindings/android/kastio/build/outputs/aar
+          name: android
+          path: |
+            bindings/android/kastio/build/outputs/aar
+            apps/android-sender/app/build/outputs/apk/debug
 
   webos:
     name: webOS receiver

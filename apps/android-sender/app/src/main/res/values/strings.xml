@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<resources>
+    <string name="app_name">Kastio</string>
+    <string name="tile_label">Kastio</string>
+    <string name="tile_waiting">Waiting for TV</string>
+    <string name="tile_streaming">Casting</string>
+
+    <string name="notification_channel">Casting</string>
+    <string name="notification_waiting">Waiting for the TV to connect</string>
+    <string name="notification_streaming">Casting your screen</string>
+    <string name="notification_stop">Stop</string>
+
+    <string name="pref_quality">Quality</string>
+    <string name="pref_audio">Audio</string>
+    <string name="pref_audio_summary">Send the sound of apps that allow capture</string>
+    <string name="pref_tile">Quick Settings tile</string>
+    <string name="pref_tile_summary">Add Kastio to Quick Settings</string>
+    <string name="pref_tile_unsupported">Edit Quick Settings and drag Kastio into place</string>
+    <string name="pref_permissions">Permissions</string>
+    <string name="pref_notifications">Notifications</string>
+    <string name="pref_record_audio">Audio capture</string>
+    <string name="permission_granted">Granted</string>
+    <string name="permission_missing">Not granted. Tap to fix</string>
+    <string name="pref_about">About</string>
+    <string name="pref_version">Version</string>
+    <string name="pref_licences">Licences</string>
+    <string name="pref_licences_summary">Kastio is free software under the GNU GPL v3 or later</string>
+    <string name="licences_text">Kastio for Android is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version. It comes with ABSOLUTELY NO WARRANTY.\n\nThe Kastio protocol library is licensed under MIT OR Apache-2.0. AndroidX and Kotlin libraries are licensed under Apache-2.0.\n\nThe name Kastio and its icon are trademarks and are not covered by these licences.</string>
+    <string name="cast_failed">Kastio could not start: %1$s</string>
+</resources>

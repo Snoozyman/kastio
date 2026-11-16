@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<PreferenceScreen xmlns:app="http://schemas.android.com/apk/res-auto">
+
+    <ListPreference
+        app:defaultValue="auto"
+        app:entries="@array/quality_labels"
+        app:entryValues="@array/quality_values"
+        app:key="quality"
+        app:title="@string/pref_quality"
+        app:useSimpleSummaryProvider="true" />
+
+    <SwitchPreferenceCompat
+        app:defaultValue="true"
+        app:key="audio"
+        app:summary="@string/pref_audio_summary"
+        app:title="@string/pref_audio" />
+
+    <Preference
+        app:key="add_tile"
+        app:summary="@string/pref_tile_summary"
+        app:title="@string/pref_tile" />
+
+    <PreferenceCategory app:title="@string/pref_permissions">
+        <Preference
+            app:key="perm_notifications"
+            app:title="@string/pref_notifications" />
+        <Preference
+            app:key="perm_record_audio"
+            app:title="@string/pref_record_audio" />
+    </PreferenceCategory>
+
+    <PreferenceCategory app:title="@string/pref_about">
+        <Preference
+            app:key="version"
+            app:title="@string/pref_version" />
+        <Preference
+            app:key="licences"
+            app:summary="@string/pref_licences_summary"
+            app:title="@string/pref_licences" />
+    </PreferenceCategory>
+</PreferenceScreen>

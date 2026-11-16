@@ -1,0 +1,162 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package app.kastio.sender
+
+import android.hardware.display.DisplayManager
+import android.hardware.display.VirtualDisplay
+import android.media.MediaCodec
+import android.media.MediaCodecInfo
+import android.media.MediaCodecInfo.CodecProfileLevel
+import android.media.MediaCodecList
+import android.media.MediaFormat
+import android.media.projection.MediaProjection
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.HandlerThread
+import android.util.Log
+import app.kastio.binding.KastioSource
+import java.nio.ByteBuffer
+
+/**
+ * H.264 encoder fed by a virtual display that mirrors the screen into a fixed
+ * landscape frame (portrait content is pillarboxed). No B-frames; keyframes
+ * only at start and on request.
+ */
+class VideoEncoder(val quality: Quality) {
+    private val codec = MediaCodec.createEncoderByType(MIME)
+    private val capabilities: MediaCodecInfo.CodecCapabilities = codec.codecInfo.getCapabilitiesForType(MIME)
+    private val thread = HandlerThread("kastio-video").apply { start() }
+    private val supportsHigh = capabilities.profileLevels.any { it.profile == CodecProfileLevel.AVCProfileHigh }
+
+    /** Profiles to advertise, in order of preference. */
+    val profiles: List<String> = if (supportsHigh) listOf("high", "baseline") else listOf("baseline")
+
+    private var config: ByteBuffer? = null
+
+    @Volatile private var configSent = false
+
+    fun start(source: KastioSource, projection: MediaProjection, densityDpi: Int): VirtualDisplay {
+        val format = MediaFormat.createVideoFormat(MIME, quality.width, quality.height).apply {
+            setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
+            setInteger(MediaFormat.KEY_BIT_RATE, START_BITRATE)
+            setInteger(MediaFormat.KEY_FRAME_RATE, FPS)
+            setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, KEYFRAME_INTERVAL_S)
+            setInteger(MediaFormat.KEY_MAX_B_FRAMES, 0)
+            setInteger(MediaFormat.KEY_PRIORITY, 0)
+            setInteger(MediaFormat.KEY_PREPEND_HEADER_TO_SYNC_FRAMES, 1)
+            // Keep frames coming on a still screen so the TV's buffer moves.
+            setLong(MediaFormat.KEY_REPEAT_PREVIOUS_FRAME_AFTER, 100_000L)
+            if (supportsHigh) {
+                setInteger(MediaFormat.KEY_PROFILE, CodecProfileLevel.AVCProfileHigh)
+                setInteger(MediaFormat.KEY_LEVEL, CodecProfileLevel.AVCLevel41)
+            }
+            if (capabilities.encoderCapabilities?.isBitrateModeSupported(
+                    MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR,
+                ) == true
+            ) {
+                setInteger(MediaFormat.KEY_BITRATE_MODE, MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR)
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
+                capabilities.isFeatureSupported(MediaCodecInfo.CodecCapabilities.FEATURE_LowLatency)
+            ) {
+                setInteger(MediaFormat.KEY_LOW_LATENCY, 1)
+            }
+        }
+        codec.setCallback(Callback(source), Handler(thread.looper))
+        codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+        val surface = codec.createInputSurface()
+        codec.start()
+        return requireNotNull(projection.createVirtualDisplay(
+            "kastio",
+            quality.width,
+            quality.height,
+            densityDpi,
+            DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
+            surface,
+            null,
+            null,
+        )) { "virtual display was not created" }
+    }
+
+    fun requestKeyframe() = setParameter(MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME, 0)
+
+    fun setBitrate(bitsPerSecond: Int) = setParameter(MediaCodec.PARAMETER_KEY_VIDEO_BITRATE, bitsPerSecond)
+
+    private fun setParameter(key: String, value: Int) {
+        try {
+            codec.setParameters(Bundle().apply { putInt(key, value) })
+        } catch (e: IllegalStateException) {
+            Log.w(TAG, "encoder rejected $key", e)
+        }
+    }
+
+    fun stop() {
+        try {
+            codec.stop()
+        } catch (_: IllegalStateException) {
+        }
+        codec.release()
+        thread.quitSafely()
+    }
+
+    private inner class Callback(private val source: KastioSource) : MediaCodec.Callback() {
+        override fun onInputBufferAvailable(codec: MediaCodec, index: Int) = Unit
+
+        override fun onOutputBufferAvailable(codec: MediaCodec, index: Int, info: MediaCodec.BufferInfo) {
+            val buffer = codec.getOutputBuffer(index)
+            if (buffer != null && info.size > 0) send(source, buffer, info)
+            codec.releaseOutputBuffer(index, false)
+        }
+
+        override fun onError(codec: MediaCodec, e: MediaCodec.CodecException) {
+            Log.e(TAG, "video encoder error", e)
+        }
+
+        override fun onOutputFormatChanged(codec: MediaCodec, format: MediaFormat) = Unit
+    }
+
+    private fun send(source: KastioSource, buffer: ByteBuffer, info: MediaCodec.BufferInfo) {
+        if (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG != 0) {
+            config = Frames.copyDirect(buffer, info.offset, info.size)
+            configSent = false
+            return
+        }
+        val cfg = config ?: return
+        if (!configSent) {
+            // The session refuses media until it streams; CONFIG goes first.
+            configSent = source.sendFrame(
+                KastioSource.TYPE_VIDEO, KastioSource.FLAG_CONFIG, KastioSource.TRACK_VIDEO,
+                info.presentationTimeUs, cfg, 0, cfg.capacity(),
+            )
+            if (!configSent) return
+        }
+        val key = info.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME != 0
+        if (key && !Frames.startsWithSps(buffer, info.offset, info.size)) {
+            // The spec wants parameter sets in-band in every KEY frame.
+            val joined = Frames.concatDirect(cfg, buffer, info.offset, info.size)
+            source.sendFrame(
+                KastioSource.TYPE_VIDEO, KastioSource.FLAG_KEY, KastioSource.TRACK_VIDEO,
+                info.presentationTimeUs, joined, 0, joined.capacity(),
+            )
+            return
+        }
+        source.sendFrame(
+            KastioSource.TYPE_VIDEO, if (key) KastioSource.FLAG_KEY else 0, KastioSource.TRACK_VIDEO,
+            info.presentationTimeUs, buffer, info.offset, info.size,
+        )
+    }
+
+    companion object {
+        private const val TAG = "Kastio"
+        private const val MIME = MediaFormat.MIMETYPE_VIDEO_AVC
+        const val FPS = 30
+        private const val START_BITRATE = 6_000_000
+        private const val KEYFRAME_INTERVAL_S = 3600
+
+        /** True if the device has a hardware or software H.264 encoder. */
+        fun available(): Boolean =
+            MediaCodecList(MediaCodecList.REGULAR_CODECS).findEncoderForFormat(
+                MediaFormat.createVideoFormat(MIME, 1280, 720),
+            ) != null
+    }
+}

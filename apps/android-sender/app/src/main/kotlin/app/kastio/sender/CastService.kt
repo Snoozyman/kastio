@@ -1,0 +1,219 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package app.kastio.sender
+
+import android.Manifest
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.pm.ServiceInfo
+import android.hardware.display.VirtualDisplay
+import android.media.projection.MediaProjection
+import android.media.projection.MediaProjectionManager
+import android.net.ConnectivityManager
+import android.os.Build
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
+import android.util.Log
+import android.widget.Toast
+import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
+import app.kastio.binding.KastioSource
+import app.kastio.binding.Pairing
+import java.net.Inet4Address
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.runBlocking
+
+enum class CastState { IDLE, WAITING, STREAMING }
+
+/**
+ * Foreground service that owns one cast: screen capture, encoders and the
+ * Kastio source the TV dials into.
+ */
+class CastService : Service(), KastioSource.Listener {
+    private val main = Handler(Looper.getMainLooper())
+    private var source: KastioSource? = null
+    private var projection: MediaProjection? = null
+    private var display: VirtualDisplay? = null
+    private var video: VideoEncoder? = null
+    private var audio: AudioEncoder? = null
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        when (intent?.action) {
+            ACTION_START -> begin(intent)
+            ACTION_STOP -> finishCast()
+        }
+        return START_NOT_STICKY
+    }
+
+    override fun onDestroy() {
+        finishCast()
+        super.onDestroy()
+    }
+
+    private fun begin(intent: Intent) {
+        if (source != null) return
+        // Android 14 requires the foreground service before the projection.
+        startForeground(NOTIFICATION_ID, notification(streaming = false), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
+        val data: Intent? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            intent.getParcelableExtra(EXTRA_DATA, Intent::class.java)
+        } else {
+            @Suppress("DEPRECATION")
+            intent.getParcelableExtra(EXTRA_DATA)
+        }
+        val code = intent.getIntExtra(EXTRA_RESULT_CODE, 0)
+        try {
+            val settings = runBlocking { loadSettings() }
+            val manager = getSystemService(MediaProjectionManager::class.java)
+            val projection = requireNotNull(manager.getMediaProjection(code, requireNotNull(data) { "no consent data" })) {
+                "capture consent was not usable"
+            }
+            this.projection = projection
+            projection.registerCallback(object : MediaProjection.Callback() {
+                override fun onStop() = main.post(::finishCast).let { }
+            }, main)
+
+            val video = VideoEncoder(settings.quality)
+            this.video = video
+            val withAudio = settings.audio && ContextCompat.checkSelfPermission(
+                this, Manifest.permission.RECORD_AUDIO,
+            ) == PackageManager.PERMISSION_GRANTED
+
+            val token = Pairing.newToken()
+            val sessionId = Pairing.newSessionId()
+            val source = KastioSource.listen(
+                KastioSource.Config(
+                    deviceName = Build.MODEL.take(64),
+                    capabilitiesJson = capabilities(video, withAudio),
+                    token = token,
+                    sessionId = sessionId,
+                ),
+                this,
+            )
+            this.source = source
+
+            val port = source.stats().boundPort
+            val uri = Pairing.connectUri(wifiAddress() ?: "127.0.0.1", port, sessionId)
+            if (BuildConfig.DEBUG) {
+                // Debug builds only: the desktop test sink reads this.
+                Log.i(TAG, "kastio-launch-params " + Pairing.launchParams(uri, token))
+            }
+
+            display = video.start(source, projection, resources.displayMetrics.densityDpi)
+            if (withAudio) audio = AudioEncoder(source, projection).also { it.start() }
+            state.value = CastState.WAITING
+        } catch (e: Exception) {
+            Log.e(TAG, "cast failed to start", e)
+            Toast.makeText(this, getString(R.string.cast_failed, e.message), Toast.LENGTH_LONG).show()
+            finishCast()
+        }
+    }
+
+    private fun capabilities(video: VideoEncoder, withAudio: Boolean): String {
+        val q = video.quality
+        val videoCaps = video.profiles.joinToString(",") { profile ->
+            "{\"codec\":\"h264\",\"profile\":\"$profile\",\"maxWidth\":${q.width},\"maxHeight\":${q.height},\"maxFps\":${VideoEncoder.FPS}}"
+        }
+        val audioCaps = if (withAudio) {
+            "{\"codec\":\"aac-lc\",\"rates\":[${AudioEncoder.SAMPLE_RATE}],\"channels\":${AudioEncoder.CHANNELS}}"
+        } else {
+            ""
+        }
+        return "{\"video\":[$videoCaps],\"audio\":[$audioCaps]}"
+    }
+
+    private fun wifiAddress(): String? {
+        val cm = getSystemService(ConnectivityManager::class.java)
+        val links = cm.getLinkProperties(cm.activeNetwork) ?: return null
+        return links.linkAddresses.map { it.address }
+            .firstOrNull { it is Inet4Address && !it.isLoopbackAddress }
+            ?.hostAddress
+    }
+
+    private fun finishCast() {
+        source?.stop()
+        audio?.stop()
+        audio = null
+        display?.release()
+        display = null
+        video?.stop()
+        video = null
+        projection?.stop()
+        projection = null
+        // Waits for the session thread; no listener call comes after this.
+        source?.close()
+        source = null
+        state.value = CastState.IDLE
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
+    }
+
+    // KastioSource.Listener, called on the session thread.
+
+    override fun onState(state: Int) {
+        when (state) {
+            KastioSource.STATE_STREAMING -> main.post {
+                Companion.state.value = CastState.STREAMING
+                getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification(streaming = true))
+            }
+            KastioSource.STATE_CLOSED -> main.post(::finishCast)
+        }
+    }
+
+    override fun onKeyframeRequest(track: Int) {
+        if (track == KastioSource.TRACK_VIDEO) video?.requestKeyframe()
+    }
+
+    override fun onBitrate(track: Int, bitsPerSecond: Int) {
+        if (track == KastioSource.TRACK_VIDEO) video?.setBitrate(bitsPerSecond)
+    }
+
+    override fun onError(code: Int, message: String) {
+        Log.w(TAG, "session error $code: $message")
+    }
+
+    private fun notification(streaming: Boolean): Notification {
+        val nm = getSystemService(NotificationManager::class.java)
+        nm.createNotificationChannel(
+            NotificationChannel(CHANNEL, getString(R.string.notification_channel), NotificationManager.IMPORTANCE_LOW),
+        )
+        val stop = PendingIntent.getService(
+            this, 0, Intent(this, CastService::class.java).setAction(ACTION_STOP), PendingIntent.FLAG_IMMUTABLE,
+        )
+        return NotificationCompat.Builder(this, CHANNEL)
+            .setSmallIcon(R.drawable.ic_tile)
+            .setContentTitle(getString(R.string.app_name))
+            .setContentText(getString(if (streaming) R.string.notification_streaming else R.string.notification_waiting))
+            .setOngoing(true)
+            .addAction(0, getString(R.string.notification_stop), stop)
+            .build()
+    }
+
+    companion object {
+        private const val TAG = "Kastio"
+        private const val CHANNEL = "cast"
+        private const val NOTIFICATION_ID = 1
+        const val ACTION_START = "app.kastio.sender.START"
+        const val ACTION_STOP = "app.kastio.sender.STOP"
+        private const val EXTRA_RESULT_CODE = "result_code"
+        private const val EXTRA_DATA = "data"
+
+        /** What the tile shows. Written only on the main thread. */
+        val state = MutableStateFlow(CastState.IDLE)
+
+        fun start(context: Context, resultCode: Int, data: Intent) {
+            val intent = Intent(context, CastService::class.java)
+                .setAction(ACTION_START)
+                .putExtra(EXTRA_RESULT_CODE, resultCode)
+                .putExtra(EXTRA_DATA, data)
+            context.startForegroundService(intent)
+        }
+    }
+}

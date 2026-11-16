@@ -8,7 +8,7 @@ version = "0.0.0"
 
 android {
     namespace = "app.kastio.binding"
-    compileSdk = 36
+    compileSdk = 37
 
     defaultConfig {
         minSdk = 29

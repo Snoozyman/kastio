@@ -18,7 +18,7 @@ usage: cargo xtask <task>
 
 tasks:
   check     fmt, clippy and tests for the whole workspace, header and licence checks
-  android   native libraries for all Android ABIs, then the AAR
+  android   native libraries for all Android ABIs, the AAR and the debug APK
   webos     WebAssembly module plus the .ipk
   header    regenerate crates/kastio-ffi/include/kastio.h with cbindgen
   vectors   regenerate golden vectors (requires an approved spec change)
@@ -110,9 +110,15 @@ fn android() -> Result {
         &bindings,
         &[":kastio:testDebugUnitTest", ":kastio:assembleRelease"],
     )?;
+    let app = root().join("apps/android-sender");
+    gradle(&app, &[":app:lintDebug", ":app:assembleDebug"])?;
     println!(
         "AAR in {}",
         bindings.join("kastio/build/outputs/aar").display()
+    );
+    println!(
+        "debug APK in {}",
+        app.join("app/build/outputs/apk/debug").display()
     );
     Ok(())
 }
