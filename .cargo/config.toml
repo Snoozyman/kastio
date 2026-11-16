@@ -1,2 +1,12 @@
 [alias]
 xtask = "run --quiet --package xtask --"
+
+# webOS TV 22 runs Chromium 87, which lacks WebAssembly reference types,
+# SIMD and newer proposals that rustc enables by default. Pin the baseline
+# to the features Chromium 87 supports. `cargo xtask webos` validates the
+# output against the same list.
+[target.wasm32-unknown-unknown]
+rustflags = [
+    "-C", "target-cpu=mvp",
+    "-C", "target-feature=+mutable-globals,+sign-ext,+nontrapping-fptoint,+bulk-memory",
+]

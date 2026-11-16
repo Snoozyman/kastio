@@ -1,0 +1,12 @@
+{
+  "id": "app.kastio.receiver",
+  "version": "0.0.1",
+  "vendor": "Kastio",
+  "type": "web",
+  "main": "index.html",
+  "title": "Kastio",
+  "icon": "icon.png",
+  "largeIcon": "largeIcon.png",
+  "resolution": "1920x1080",
+  "requiredACG": []
+}

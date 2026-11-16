@@ -113,10 +113,16 @@ fn webos() -> Result {
     ])?;
 
     let pkg = root.join("bindings/web/pkg");
-    let wasm = root
-        .join("target")
-        .join(WASM_TARGET)
-        .join("release/kastio_wasm.wasm");
+    // Start clean so a stale module can never pass validation.
+    if pkg.exists() {
+        fs::remove_dir_all(&pkg)?;
+    }
+    let release = root.join("target").join(WASM_TARGET).join("release");
+    let built = fs::read(release.join("kastio_wasm.wasm"))?;
+    let stripped_dir = release.join("chromium87");
+    fs::create_dir_all(&stripped_dir)?;
+    let wasm = stripped_dir.join("kastio_wasm.wasm");
+    fs::write(&wasm, strip_target_features(&built)?)?;
     run(Command::new("wasm-bindgen")
         .args(["--target", "web", "--out-dir"])
         .arg(&pkg)
@@ -125,6 +131,9 @@ fn webos() -> Result {
     let module = pkg.join("kastio_wasm_bg.wasm");
     validate_for_chromium_87(&module)?;
     println!("{} validates for Chromium 87", module.display());
+    // This stub types the module's raw exports. Nothing imports them from
+    // TypeScript, and it would shadow the bundler's `*.wasm` byte import.
+    fs::remove_file(pkg.join("kastio_wasm_bg.wasm.d.ts"))?;
 
     let app = root.join("apps/webos-receiver");
     run(Command::new("npm")
@@ -193,6 +202,53 @@ fn validate_for_chromium_87(path: &Path) -> Result {
     Ok(())
 }
 
+/// Removes the `target_features` custom section from a WebAssembly module.
+///
+/// The precompiled standard library is built with reference types, and the
+/// linker records that in `target_features` even when our own code is built
+/// for the MVP baseline. wasm-bindgen reads the section and would then emit
+/// an externref table that Chromium 87 cannot load. Removing the section makes
+/// it use its plain-heap mode; [`validate_for_chromium_87`] afterwards proves
+/// that no instruction from a missing feature remains.
+fn strip_target_features(module: &[u8]) -> Result<Vec<u8>> {
+    const PREAMBLE: usize = 8;
+    const CUSTOM: u8 = 0;
+    let malformed = || "malformed WebAssembly module";
+    let preamble = module.get(..PREAMBLE).ok_or_else(malformed)?;
+    let mut out = preamble.to_vec();
+    let mut pos = PREAMBLE;
+    while pos < module.len() {
+        let start = pos;
+        let id = *module.get(pos).ok_or_else(malformed)?;
+        let (size, body) = read_leb_u32(module, pos + 1).ok_or_else(malformed)?;
+        let end = body.checked_add(size as usize).ok_or_else(malformed)?;
+        let section = module.get(start..end).ok_or_else(malformed)?;
+        let is_target_features = id == CUSTOM
+            && read_leb_u32(module, body)
+                .and_then(|(len, name)| module.get(name..name + len as usize))
+                == Some(b"target_features".as_slice());
+        if !is_target_features {
+            out.extend_from_slice(section);
+        }
+        pos = end;
+    }
+    Ok(out)
+}
+
+/// Reads an unsigned LEB128 `u32` at `pos`, returning it and the next offset.
+fn read_leb_u32(bytes: &[u8], mut pos: usize) -> Option<(u32, usize)> {
+    let mut value: u32 = 0;
+    for shift in (0..35).step_by(7) {
+        let byte = *bytes.get(pos)?;
+        pos += 1;
+        value |= u32::from(byte & 0x7f).checked_shl(shift)?;
+        if byte & 0x80 == 0 {
+            return Some((value, pos));
+        }
+    }
+    None
+}
+
 fn header_path() -> PathBuf {
     root().join("crates/kastio-ffi/include/kastio.h")
 }
@@ -221,4 +277,61 @@ fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .map_or_else(|| PathBuf::from("."), Path::to_path_buf)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const PREAMBLE: &[u8] = b"\0asm\x01\0\0\0";
+
+    fn custom_section(name: &str, payload: &[u8]) -> Vec<u8> {
+        let mut body = vec![u8::try_from(name.len()).unwrap()];
+        body.extend_from_slice(name.as_bytes());
+        body.extend_from_slice(payload);
+        let mut section = vec![0, u8::try_from(body.len()).unwrap()];
+        section.extend(body);
+        section
+    }
+
+    fn module(sections: &[Vec<u8>]) -> Vec<u8> {
+        let mut m = PREAMBLE.to_vec();
+        sections.iter().for_each(|s| m.extend_from_slice(s));
+        m
+    }
+
+    #[test]
+    fn strip_should_remove_only_target_features() {
+        let keep = custom_section("producers", b"x");
+        let input = module(&[custom_section("target_features", b"+abc"), keep.clone()]);
+        assert_eq!(strip_target_features(&input).unwrap(), module(&[keep]));
+    }
+
+    #[test]
+    fn strip_should_keep_module_without_target_features() {
+        let input = module(&[custom_section("name", b"n")]);
+        assert_eq!(strip_target_features(&input).unwrap(), input);
+    }
+
+    #[test]
+    fn strip_should_reject_truncated_section() {
+        let mut input = module(&[custom_section("name", b"abc")]);
+        input.pop();
+        assert!(strip_target_features(&input).is_err());
+    }
+
+    #[test]
+    fn strip_should_reject_missing_preamble() {
+        assert!(strip_target_features(b"\0asm").is_err());
+    }
+
+    #[test]
+    fn leb_should_decode_multi_byte_value() {
+        assert_eq!(read_leb_u32(&[0xe5, 0x8e, 0x26], 0), Some((624_485, 3)));
+    }
+
+    #[test]
+    fn leb_should_reject_unterminated_value() {
+        assert_eq!(read_leb_u32(&[0x80, 0x80], 0), None);
+    }
 }

@@ -1,0 +1,9 @@
+{
+  "name": "@kastio/web",
+  "version": "0.0.0",
+  "private": true,
+  "description": "TypeScript wrapper around the Kastio protocol core built to WebAssembly",
+  "license": "MIT OR Apache-2.0",
+  "type": "module",
+  "main": "src/index.ts"
+}

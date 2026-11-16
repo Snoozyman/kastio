@@ -1,0 +1,24 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Kastio</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #101418; color: #e8eaed; }
+  body { font: 32px/1.5 sans-serif; padding: 80px 120px; box-sizing: border-box; }
+  h1 { font-size: 56px; margin: 0 0 16px; }
+  #status { font-size: 40px; margin: 0 0 32px; }
+  ul { list-style: none; padding: 0; margin: 0; }
+  li { margin: 8px 0; word-break: break-all; }
+  li.ok::before { content: "\2714  "; color: #81c995; }
+  li.fail::before { content: "\2718  "; color: #f28b82; }
+</style>
+</head>
+<body>
+<h1>Kastio receiver</h1>
+<p id="status">Loading…</p>
+<ul id="results"></ul>
+<script src="main.js"></script>
+</body>
+</html>
