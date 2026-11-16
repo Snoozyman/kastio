@@ -185,6 +185,12 @@ fn webos() -> Result {
     // TypeScript, and it would shadow the bundler's `*.wasm` byte import.
     fs::remove_file(pkg.join("kastio_wasm_bg.wasm.d.ts"))?;
 
+    // The sink, driven from Node.js, against the real test source.
+    cargo(&["build", "--release", "--locked", "-p", "kastio-test-source"])?;
+    run(Command::new("node")
+        .args(["--test", "bindings/web/test/e2e.test.mjs"])
+        .current_dir(&root))?;
+
     let app = root.join("apps/webos-receiver");
     run(Command::new("npm")
         .args(["ci", "--no-audit", "--no-fund"])
