@@ -24,6 +24,12 @@ class KastioSource private constructor(private var handle: Long) : AutoCloseable
         /** Set the encoder for [track] to [bitsPerSecond]. */
         fun onBitrate(track: Int, bitsPerSecond: Int)
 
+        /**
+         * The `select` sent to the TV, as JSON. Configure the encoders to
+         * its tracks' resolution and frame rate before sending frames.
+         */
+        fun onSelect(selectJson: String)
+
         /** A spec error code (1000 and up) or a `LOCAL_*` code. */
         fun onError(code: Int, message: String)
     }

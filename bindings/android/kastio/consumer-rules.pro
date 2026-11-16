@@ -7,4 +7,5 @@
     public void onKeyframeRequest(int);
     public void onBitrate(int, int);
     public void onError(int, java.lang.String);
+    public void onSelect(java.lang.String);
 }

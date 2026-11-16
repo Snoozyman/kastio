@@ -102,6 +102,25 @@ unsafe extern "C" fn on_bitrate(user: *mut c_void, track: u8, bits_per_second: u
     });
 }
 
+unsafe extern "C" fn on_select(user: *mut c_void, json: *const c_char) {
+    // SAFETY: as in on_state.
+    let listener = unsafe { &*user.cast::<Listener>() };
+    // SAFETY: the library passes a NUL-terminated string valid for the call.
+    let text = unsafe { CStr::from_ptr(json) }
+        .to_string_lossy()
+        .into_owned();
+    listener.call(|env| {
+        let jtext = env.new_string(&text)?;
+        env.call_method(
+            &listener.target,
+            jni_str!("onSelect"),
+            jni_sig!("(Ljava/lang/String;)V"),
+            &[JValue::Object(&jtext)],
+        )
+        .map(drop)
+    });
+}
+
 unsafe extern "C" fn on_error(user: *mut c_void, code: i32, message: *const c_char) {
     // SAFETY: as in on_state.
     let listener = unsafe { &*user.cast::<Listener>() };
@@ -173,7 +192,7 @@ pub extern "system" fn Java_app_kastio_binding_NativeBridge_sourceListen<'caller
                 on_frame: None,
                 on_keyframe_request: Some(on_keyframe_request),
                 on_bitrate: Some(on_bitrate),
-                on_select: None,
+                on_select: Some(on_select),
                 on_error: Some(on_error),
             };
             let mut session_ptr = null_mut();

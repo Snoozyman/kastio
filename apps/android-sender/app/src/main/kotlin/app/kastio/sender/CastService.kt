@@ -26,6 +26,7 @@ import androidx.core.content.ContextCompat
 import app.kastio.binding.KastioSource
 import app.kastio.binding.Pairing
 import java.net.Inet4Address
+import org.json.JSONObject
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 
@@ -106,7 +107,7 @@ class CastService : Service(), KastioSource.Listener {
                 Log.i(TAG, "kastio-launch-params " + Pairing.launchParams(uri, token))
             }
 
-            display = video.start(source, projection, resources.displayMetrics.densityDpi)
+            // The video encoder starts once select says what the TV accepted.
             if (withAudio) audio = AudioEncoder(source, projection).also { it.start() }
             state.value = CastState.WAITING
         } catch (e: Exception) {
@@ -173,6 +174,32 @@ class CastService : Service(), KastioSource.Listener {
 
     override fun onBitrate(track: Int, bitsPerSecond: Int) {
         if (track == KastioSource.TRACK_VIDEO) video?.setBitrate(bitsPerSecond)
+    }
+
+    override fun onSelect(selectJson: String) {
+        main.post { startVideo(selectJson) }
+    }
+
+    private fun startVideo(selectJson: String) {
+        val video = video ?: return
+        val source = source ?: return
+        val projection = projection ?: return
+        if (display != null) return
+        try {
+            val tracks = JSONObject(selectJson).getJSONArray("tracks")
+            val track = (0 until tracks.length()).map(tracks::getJSONObject).first { it.getString("kind") == "video" }
+            display = video.start(
+                source,
+                projection,
+                resources.displayMetrics.densityDpi,
+                track.getInt("width"),
+                track.getInt("height"),
+                track.getInt("fps"),
+            )
+        } catch (e: Exception) {
+            Log.e(TAG, "cannot start video for select $selectJson", e)
+            finishCast()
+        }
     }
 
     override fun onError(code: Int, message: String) {

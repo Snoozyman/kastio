@@ -168,8 +168,9 @@ pub type kastio_on_keyframe_request =
 /// Source: set the encoder bitrate for this track.
 pub type kastio_on_bitrate =
     Option<unsafe extern "C" fn(user_data: *mut c_void, track: u8, bits_per_second: u32)>;
-/// Sink: set up decoders for this `select` (JSON), then call
-/// `kastio_sink_ready`.
+/// The `select` in force, as JSON. Sink: set up decoders for it, then call
+/// `kastio_sink_ready`. Source: configure the encoders to match its tracks
+/// (resolution, frame rate) before sending frames.
 pub type kastio_on_select =
     Option<unsafe extern "C" fn(user_data: *mut c_void, select_json: *const c_char)>;
 /// A spec error code (1000 and up) or a `KASTIO_LOCAL_*` code.
@@ -192,7 +193,7 @@ pub struct kastio_callbacks {
     pub on_keyframe_request: kastio_on_keyframe_request,
     /// Source bitrate changes.
     pub on_bitrate: kastio_on_bitrate,
-    /// Sink `select`.
+    /// The `select` in force, on both roles.
     pub on_select: kastio_on_select,
     /// Errors and close reasons.
     pub on_error: kastio_on_error,

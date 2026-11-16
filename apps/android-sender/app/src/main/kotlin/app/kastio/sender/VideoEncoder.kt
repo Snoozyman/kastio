@@ -35,15 +35,26 @@ class VideoEncoder(val quality: Quality) {
 
     @Volatile private var configSent = false
 
-    fun start(source: KastioSource, projection: MediaProjection, densityDpi: Int): VirtualDisplay {
-        val format = MediaFormat.createVideoFormat(MIME, quality.width, quality.height).apply {
+    /**
+     * Starts encoding at the size and rate the TV accepted in `select`,
+     * which never exceed [quality] and [FPS].
+     */
+    fun start(
+        source: KastioSource,
+        projection: MediaProjection,
+        densityDpi: Int,
+        width: Int,
+        height: Int,
+        fps: Int,
+    ): VirtualDisplay {
+        val format = MediaFormat.createVideoFormat(MIME, width, height).apply {
             setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
             setInteger(MediaFormat.KEY_BIT_RATE, START_BITRATE)
-            setInteger(MediaFormat.KEY_FRAME_RATE, FPS)
+            setInteger(MediaFormat.KEY_FRAME_RATE, fps)
             // KEY_FRAME_RATE is only a hint; the display can deliver 60 or
             // 120 frames per second. Cap what reaches the encoder to the fps
             // the TV was promised in select.
-            setFloat(MediaFormat.KEY_MAX_FPS_TO_ENCODER, FPS.toFloat())
+            setFloat(MediaFormat.KEY_MAX_FPS_TO_ENCODER, fps.toFloat())
             setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, KEYFRAME_INTERVAL_S)
             setInteger(MediaFormat.KEY_MAX_B_FRAMES, 0)
             setInteger(MediaFormat.KEY_PRIORITY, 0)
@@ -72,8 +83,8 @@ class VideoEncoder(val quality: Quality) {
         codec.start()
         return requireNotNull(projection.createVirtualDisplay(
             "kastio",
-            quality.width,
-            quality.height,
+            width,
+            height,
             densityDpi,
             DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
             surface,

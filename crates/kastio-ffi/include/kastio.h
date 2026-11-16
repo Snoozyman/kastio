@@ -205,8 +205,9 @@ typedef void (*kastio_on_keyframe_request)(void *user_data, uint8_t track);
 typedef void (*kastio_on_bitrate)(void *user_data, uint8_t track, uint32_t bits_per_second);
 
 /**
- * Sink: set up decoders for this `select` (JSON), then call
- * `kastio_sink_ready`.
+ * The `select` in force, as JSON. Sink: set up decoders for it, then call
+ * `kastio_sink_ready`. Source: configure the encoders to match its tracks
+ * (resolution, frame rate) before sending frames.
  */
 typedef void (*kastio_on_select)(void *user_data, const char *select_json);
 
@@ -244,7 +245,7 @@ typedef struct {
    */
   kastio_on_bitrate on_bitrate;
   /**
-   * Sink `select`.
+   * The `select` in force, on both roles.
    */
   kastio_on_select on_select;
   /**

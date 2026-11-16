@@ -122,7 +122,8 @@ pub enum Event {
         /// Peer's device name.
         name: String,
     },
-    /// Sink: set up decoders for this choice, then call [`Session::ready`].
+    /// The `select` in force. Sink: set up decoders for it, then call
+    /// [`Session::ready`]. Source: configure the encoders to match it.
     Select(Select),
     /// Sink: a media message to decode.
     Frame {
@@ -636,6 +637,8 @@ impl Session {
             Ok(select) => {
                 self.apply_select(&select);
                 self.send_control(&Control::Select(select.clone()));
+                // The encoder must produce what the sink was promised.
+                self.events.push_back(Event::Select(select.clone()));
                 self.select = Some(select);
             }
             Err(e) => self.fail(code::NO_CONFIG, &e.to_string()),
@@ -1083,6 +1086,17 @@ mod tests {
             p.pump();
             let tracks = p.sink.selected().map(|s| s.tracks.len());
             assert_eq!(tracks, Some(2));
+        }
+
+        #[test]
+        fn source_should_be_told_its_select() {
+            let mut p = Pair::new();
+            p.pump();
+            assert!(
+                p.source_events
+                    .iter()
+                    .any(|e| matches!(e, Event::Select(_)))
+            );
         }
 
         #[test]
