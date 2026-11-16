@@ -9,9 +9,32 @@
 
 #![forbid(unsafe_code)]
 
+pub mod auth;
 pub mod wire;
 
+pub use auth::{AuthError, Nonce, SessionId, Token, Transcript};
 pub use wire::{Flags, HEADER_LEN, Header, MAX_MESSAGE_LEN, MessageType, WireError};
 
 /// Protocol version this core implements, as sent in `hello`.
 pub const PROTOCOL_VERSION: &str = "0.1";
+
+/// Which way media flows from this endpoint.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Role {
+    /// Captures and encodes media.
+    Source,
+    /// Decodes and renders media.
+    Sink,
+}
+
+impl Role {
+    /// Returns the other role.
+    #[must_use]
+    pub const fn peer(self) -> Self {
+        match self {
+            Self::Source => Self::Sink,
+            Self::Sink => Self::Source,
+        }
+    }
+}
