@@ -250,6 +250,9 @@ pub struct Session {
     next_stats: Option<Duration>,
     clock: Option<ClockSample>,
     last_keyframe: Option<Duration>,
+    /// Time of the last congestion drop while messages queued before it
+    /// (audio and CONFIG, which are never dropped) are still waiting.
+    drop_epoch: Option<Duration>,
     report: ReceiverReport,
     stats: SessionStats,
     stats_enabled: bool,
@@ -276,6 +279,7 @@ impl Session {
             next_stats: None,
             clock: None,
             last_keyframe: None,
+            drop_epoch: None,
             report: ReceiverReport::default(),
             stats: SessionStats::default(),
             stats_enabled: false,
@@ -777,12 +781,28 @@ impl Session {
             .map_or(Duration::ZERO, |m| now.saturating_sub(m.enqueued))
     }
 
+    /// Queue age as congestion control sees it. Right after a drop, the
+    /// audio and CONFIG left in the queue are already old; counting them would
+    /// trigger drop after drop for one backlog. Until they have been sent,
+    /// only messages queued after the drop count.
+    fn congestion_age(&mut self, now: Duration) -> Duration {
+        let Some(epoch) = self.drop_epoch else {
+            return self.queue_age(now);
+        };
+        let fresh = self.media_out.iter().find(|m| m.enqueued > epoch);
+        if self.media_out.front().is_none_or(|m| m.enqueued > epoch) {
+            self.drop_epoch = None;
+        }
+        fresh.map_or(Duration::ZERO, |m| now.saturating_sub(m.enqueued))
+    }
+
     fn sample_congestion(&mut self, now: Duration) {
         if self.config.role != Role::Source || self.state != State::Streaming {
             return;
         }
         let video = self.video_track();
-        match self.congestion.on_sample(self.queue_age(now), now) {
+        let age = self.congestion_age(now);
+        match self.congestion.on_sample(age, now) {
             Action::Hold => {}
             Action::Raise(bps) | Action::Cut(bps) => self.emit_bitrate(video, bps),
             Action::DropAndRekey(bps) => {
@@ -792,6 +812,7 @@ impl Session {
                 let dropped = before - self.media_out.len();
                 self.stats.frames_dropped += u64::try_from(dropped).unwrap_or(u64::MAX);
                 self.emit_bitrate(video, bps);
+                self.drop_epoch = Some(now);
                 if let Some(track) = video {
                     self.tracks[usize::from(track)].awaiting_key = true;
                     self.last_keyframe = Some(now);
@@ -1567,6 +1588,36 @@ mod tests {
                 track: 1,
                 bits_per_second: 4_200_000
             }));
+        }
+
+        #[test]
+        fn leftover_audio_should_not_trigger_a_second_drop() {
+            let mut p = streaming_with_backlog(MS(151));
+            p.source_events.clear();
+            p.now += MS(1);
+            p.send(1, Flags::NONE, b"p3").unwrap();
+            p.source_events
+                .extend(core::iter::from_fn(|| p.source.poll_event()));
+            assert!(
+                !p.source_events
+                    .contains(&Event::KeyframeRequest { track: 1 })
+            );
+        }
+
+        #[test]
+        fn new_backlog_after_drop_should_trigger_another_drop() {
+            let mut p = streaming_with_backlog(MS(151));
+            while p.source.poll_transmit(p.now).is_some() {}
+            p.send(1, Flags::KEY, b"k2").unwrap();
+            p.now += MS(151);
+            p.send(1, Flags::NONE, b"p3").unwrap();
+            p.source_events.clear();
+            p.source_events
+                .extend(core::iter::from_fn(|| p.source.poll_event()));
+            assert!(
+                p.source_events
+                    .contains(&Event::KeyframeRequest { track: 1 })
+            );
         }
 
         #[test]
