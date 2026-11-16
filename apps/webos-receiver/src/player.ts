@@ -68,6 +68,32 @@ export class Player {
   private readonly pending = new Map<Kind, Segment[]>();
   private timer: ReturnType<typeof setInterval> | null = null;
   private started = false;
+  /**
+   * Live-edge control. This TV stalls on playbackRate changes and on seeks
+   * into the middle of a long GOP, so the only correction is a jump: ask the
+   * phone for a keyframe and seek to it once buffered. Tunable from the
+   * inspector (`kastio.player.jump`).
+   */
+  readonly jump = {
+    // Off: measured on webOS 22, the pipeline refills to about 0.85 s within
+    // 2 s of every jump and pauses while it does, so jumps only add stalls.
+    enabled: false,
+    /** Buffer ahead of the playhead, in seconds, that triggers a jump. */
+    limit: 0.3,
+    /** Seconds added to the keyframe time when seeking. */
+    offset: 0,
+    /** Steady playback required before a jump, in milliseconds. */
+    settleMs: 3000,
+    /** Minimum time between keyframe requests, in milliseconds. */
+    intervalMs: 8000,
+  };
+  /** Called when the player wants a keyframe; set by the app. */
+  onNeedKeyframe: () => void = () => undefined;
+  private requestedAt = 0;
+  private playingSince = 0;
+  private jumpTo: number | null = null;
+  private readonly jumps: { at: number; to: number; lagBefore: number; lagAfter?: number }[] = [];
+
   /** The first video segments, for `kastio.player.dump()` in the inspector. */
   private readonly capture: Segment[] = [];
 
@@ -81,6 +107,17 @@ export class Player {
   /** True if MSE can play this MIME type. */
   static supports(mime: string): boolean {
     return typeof MediaSource !== "undefined" && MediaSource.isTypeSupported(mime);
+  }
+
+  /** A keyframe was packaged at `time` seconds of media time. */
+  onKeyframe(time: number): void {
+    if (performance.now() - this.requestedAt < 3000) this.jumpTo = time + this.jump.offset;
+  }
+
+  /** Asks for a keyframe now and jumps to it, for tuning from the inspector. */
+  forceJump(): void {
+    this.requestedAt = performance.now();
+    this.onNeedKeyframe();
   }
 
   /** Creates the SourceBuffers. Segments pushed before this are kept. */
@@ -119,6 +156,7 @@ export class Player {
     const v = this.video as HTMLVideoElement & { webkitDecodedFrameCount?: number; webkitDroppedFrameCount?: number };
     return {
       readyState: this.source.readyState, started: this.started, pending: [...this.pending.keys()], tracks,
+      jumps: this.jumps.slice(-5),
       element: { rs: v.readyState, t: +v.currentTime.toFixed(2), rate: v.playbackRate, paused: v.paused,
         decoded: v.webkitDecodedFrameCount, dropped: v.webkitDroppedFrameCount, error: v.error?.message ?? null },
     };
@@ -145,6 +183,32 @@ export class Player {
     if (this.timer !== null) clearInterval(this.timer);
     this.timer = null;
     this.video.pause();
+  }
+
+  private controlLatency(edge: number): void {
+    const v = this.video;
+    const now = performance.now();
+    const steady = v.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA && !v.paused;
+    if (!steady) {
+      this.playingSince = 0;
+      return;
+    }
+    if (this.playingSince === 0) this.playingSince = now;
+    const lag = edge - v.currentTime;
+    const last = this.jumps[this.jumps.length - 1];
+    if (last && last.lagAfter === undefined && now - last.at > 2000) last.lagAfter = +lag.toFixed(3);
+    if (this.jumpTo !== null && edge >= this.jumpTo) {
+      this.jumps.push({ at: now, to: +this.jumpTo.toFixed(3), lagBefore: +lag.toFixed(3) });
+      v.currentTime = this.jumpTo;
+      this.jumpTo = null;
+      this.playingSince = 0;
+      return;
+    }
+    const j = this.jump;
+    if (j.enabled && lag > j.limit && now - this.playingSince > j.settleMs && now - this.requestedAt > j.intervalMs) {
+      this.requestedAt = now;
+      this.onNeedKeyframe();
+    }
   }
 
   /** The oldest time every track has media for. */
@@ -181,6 +245,7 @@ export class Player {
       v.play().catch((e) => console.warn("play() refused", e));
     }
     if (v.paused) v.play().catch(() => undefined);
+    this.controlLatency(edge);
     // Nothing is trimmed yet. Measured on webOS 22: SourceBuffer.remove()
     // during playback stalls the decoder for good, and with keyframes only on
     // request, removing old video would also remove the only keyframe. Memory

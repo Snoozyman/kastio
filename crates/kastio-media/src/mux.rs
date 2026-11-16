@@ -80,6 +80,12 @@ impl Muxer {
         self.origin_us = Some(origin_us);
     }
 
+    /// The time origin in microseconds, once fixed.
+    #[must_use]
+    pub const fn origin(&self) -> Option<u64> {
+        self.origin_us
+    }
+
     /// Sets the origin unless one is already fixed.
     pub fn set_origin_once(&mut self, origin_us: u64) {
         self.origin_us.get_or_insert(origin_us);

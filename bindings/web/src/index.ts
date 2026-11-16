@@ -65,6 +65,7 @@ export type SinkEvent =
   | { type: "peer"; name: string }
   | { type: "select"; selectId: number; tracks: SelectTrack[] }
   | { type: "tracks"; video: string | null; audio: string | null }
+  | { type: "keyframe"; time: number }
   | { type: "error"; code: number; message: string }
   | { type: "closed"; reason: "bye" | "local" | "error" | "silence" | "carrier"; code: number; message: string };
 
@@ -166,6 +167,20 @@ export class CastSession {
   close(): void {
     this.sink?.close();
     this.pump();
+  }
+
+  /**
+   * Asks the phone for a keyframe. A `keyframe` event with its media time
+   * follows. Returns false if the session is not streaming.
+   */
+  requestKeyframe(): boolean {
+    try {
+      this.sink?.requestKeyframe();
+      this.pump();
+      return this.sink !== null;
+    } catch {
+      return false;
+    }
   }
 
   /** Figures for the `stats` the core sends to the phone. */

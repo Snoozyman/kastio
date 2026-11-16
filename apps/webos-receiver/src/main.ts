@@ -106,6 +106,7 @@ function start(params: LaunchParams): void {
       if (!current()) return;
       console.info("kastio event", JSON.stringify(event));
       if (event.type === "peer") show(`Connecting to ${event.name}…`);
+      if (event.type === "keyframe") p.onKeyframe(event.time);
       if (event.type === "state" && event.state === "streaming") status.hidden = true;
     },
     onSelect: (tracks) => tracks.some((t) => t.kind === "video" && t.codec === "h264"),
@@ -123,6 +124,7 @@ function start(params: LaunchParams): void {
     },
   });
   session = s;
+  p.onNeedKeyframe = () => s.requestKeyframe();
   // For the web inspector (developer mode): kastio.player.debug().
   (window as unknown as { kastio: unknown }).kastio = { player: p, session: s };
   try {

@@ -514,6 +514,25 @@ impl Session {
         Ok(())
     }
 
+    /// Sink: asks the source for a new KEY frame on `track`, for example to
+    /// jump to the live edge. The source passes requests on at most every
+    /// 500 ms.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CallError`] unless this is a streaming sink and `track` is a
+    /// video track of the current `select`.
+    pub fn request_keyframe(&mut self, track: u8) -> Result<(), CallError> {
+        if self.config.role != Role::Sink || self.state != State::Streaming {
+            return Err(CallError::State(self.state));
+        }
+        if self.tracks[usize::from(track)].kind != Some(MessageType::Video) {
+            return Err(CallError::UnknownTrack(track));
+        }
+        self.send_control(&Control::Keyframe(Keyframe { track }));
+        Ok(())
+    }
+
     /// Ends the session with `bye`.
     pub fn close(&mut self, reason: Option<String>) {
         if self.state == State::Closed {
@@ -1504,6 +1523,36 @@ mod tests {
                 .filter(|e| *e == Event::KeyframeRequest { track: 1 })
                 .count();
             assert_eq!(count, 1);
+        }
+
+        #[test]
+        fn sink_keyframe_request_should_reach_source() {
+            let mut p = Pair::new();
+            p.stream();
+            p.source_events.clear();
+            p.sink.request_keyframe(1).unwrap();
+            p.pump();
+            assert!(
+                p.source_events
+                    .contains(&Event::KeyframeRequest { track: 1 })
+            );
+        }
+
+        #[test]
+        fn sink_keyframe_request_for_audio_should_be_refused() {
+            let mut p = Pair::new();
+            p.stream();
+            assert_eq!(p.sink.request_keyframe(2), Err(CallError::UnknownTrack(2)));
+        }
+
+        #[test]
+        fn source_should_not_request_keyframes() {
+            let mut p = Pair::new();
+            p.stream();
+            assert_eq!(
+                p.source.request_keyframe(1),
+                Err(CallError::State(State::Streaming))
+            );
         }
 
         #[test]

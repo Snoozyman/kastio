@@ -173,6 +173,18 @@ impl Sink {
         Ok(())
     }
 
+    /// Asks the phone for a new keyframe on the video track. A `keyframe`
+    /// event with its time follows once it has been packaged.
+    ///
+    /// # Errors
+    ///
+    /// Throws unless the session is streaming with a video track.
+    #[wasm_bindgen(js_name = requestKeyframe)]
+    pub fn request_keyframe(&mut self) -> Result<(), JsError> {
+        self.session.request_keyframe(self.video.id)?;
+        Ok(())
+    }
+
     /// Figures for the next `stats` report.
     #[wasm_bindgen(js_name = setReport)]
     pub fn set_report(&mut self, buffer_ms: u32, decode_ms: u32, latency_ms: u32) {
@@ -358,6 +370,21 @@ impl Sink {
         }
         let key = header.flags.contains(Flags::KEY);
         let track = u32::from(header.track);
+        if key && header.track == self.video.id {
+            // Media time of this keyframe in the SourceBuffer, in seconds.
+            let origin = self
+                .video
+                .muxer
+                .as_ref()
+                .and_then(Muxer::origin)
+                .unwrap_or(header.pts);
+            #[expect(
+                clippy::cast_precision_loss,
+                reason = "microseconds of a cast fit an f64 exactly"
+            )]
+            let time = header.pts.saturating_sub(origin) as f64 / 1e6;
+            self.emit(&json!({ "type": "keyframe", "time": time }));
+        }
         let result = if header.track == self.video.id {
             self.video
                 .muxer
