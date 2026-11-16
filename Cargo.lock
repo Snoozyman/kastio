@@ -386,6 +386,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "kastio-test-source"
+version = "0.0.0"
+dependencies = [
+ "kastio-media",
+ "kastio-proto",
+ "kastio-transport",
+ "tokio",
+]
+
+[[package]]
 name = "kastio-transport"
 version = "0.0.0"
 dependencies = [

@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+[package]
+name = "kastio-test-source"
+description = "Desktop source that loops an H.264 and AAC clip, for testing sinks"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+kastio-media = { path = "../../crates/kastio-media" }
+kastio-proto.workspace = true
+kastio-transport = { path = "../../crates/kastio-transport" }
+tokio = { version = "1.54", features = ["rt-multi-thread", "macros", "signal", "time"] }
+
+[lints]
+workspace = true
