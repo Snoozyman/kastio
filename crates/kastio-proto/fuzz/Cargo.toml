@@ -1,0 +1,40 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+[package]
+name = "kastio-proto-fuzz"
+description = "cargo-fuzz targets for kastio-proto"
+version = "0.0.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+kastio-proto = { path = ".." }
+libfuzzer-sys = "0.4"
+
+# Not part of the main workspace: it builds only with nightly and cargo-fuzz.
+# Run from crates/kastio-proto: cargo +nightly fuzz run <header|control|session>
+[workspace]
+
+[[bin]]
+name = "header"
+path = "fuzz_targets/header.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "control"
+path = "fuzz_targets/control.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "session"
+path = "fuzz_targets/session.rs"
+test = false
+doc = false
+bench = false
