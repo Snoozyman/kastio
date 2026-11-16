@@ -26,11 +26,16 @@ struct MuxTrack {
 
 /// Writes one fragment per frame. A frame is emitted when the next one on
 /// its track arrives, since its duration is the gap between the two.
+///
+/// In live mode ([`Muxer::live`]) each frame is emitted at once with its
+/// nominal duration (1/fps, or 1024 samples), so a player gets it a frame
+/// sooner; its start time still comes from its own timestamp.
 #[derive(Debug)]
 pub struct Muxer {
     tracks: Vec<MuxTrack>,
     sequence: u32,
     origin_us: Option<u64>,
+    live: bool,
 }
 
 impl Muxer {
@@ -56,7 +61,23 @@ impl Muxer {
             tracks,
             sequence: 0,
             origin_us: None,
+            live: false,
         }
+    }
+
+    /// A muxer that emits every frame as soon as it arrives.
+    #[must_use]
+    pub fn live(tracks: Vec<TrackConfig>, video_fps: u32) -> Self {
+        Self {
+            live: true,
+            ..Self::new(tracks, video_fps)
+        }
+    }
+
+    /// Timestamps are relative to the first frame, or to this time if set
+    /// before it, so separate muxers can share one origin.
+    pub fn set_origin(&mut self, origin_us: u64) {
+        self.origin_us = Some(origin_us);
     }
 
     /// The init segment for all tracks.
@@ -94,6 +115,9 @@ impl Muxer {
             key,
             data,
         };
+        if self.live {
+            return self.emit(index, next, None);
+        }
         let previous = self.tracks[index].pending.replace(next);
         match previous {
             Some(p) => self.emit(index, p, Some(pts_us)),
@@ -140,5 +164,44 @@ impl Muxer {
             data: sample.data,
         }];
         fragment(self.sequence, track.config.id(), start, &samples)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn audio() -> TrackConfig {
+        TrackConfig::Audio {
+            id: 2,
+            sample_rate: 48_000,
+            channels: 2,
+            asc: vec![0x11, 0x90],
+        }
+    }
+
+    #[test]
+    fn default_mode_should_hold_first_frame() {
+        let mut m = Muxer::new(vec![audio()], 30);
+        assert!(m.push(2, 0, true, &[1]).unwrap().is_empty());
+    }
+
+    #[test]
+    fn live_mode_should_emit_first_frame_at_once() {
+        let mut m = Muxer::live(vec![audio()], 30);
+        assert_eq!(&m.push(2, 0, true, &[1]).unwrap()[4..8], b"moof");
+    }
+
+    #[test]
+    fn live_mode_should_have_nothing_left_to_finish() {
+        let mut m = Muxer::live(vec![audio()], 30);
+        m.push(2, 0, true, &[1]).unwrap();
+        assert!(m.finish().unwrap().is_empty());
+    }
+
+    #[test]
+    fn unknown_track_should_be_rejected() {
+        let mut m = Muxer::new(vec![audio()], 30);
+        assert_eq!(m.push(9, 0, true, &[1]), Err(MediaError::UnknownTrack(9)));
     }
 }

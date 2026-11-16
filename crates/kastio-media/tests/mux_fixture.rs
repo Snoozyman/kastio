@@ -9,7 +9,8 @@ use std::process::Command;
 
 use kastio_media::Muxer;
 use kastio_media::aac::AudioConfig;
-use kastio_media::annexb::{nal_type, nal_units, parameter_sets};
+use kastio_media::adts::frames as adts_frames;
+use kastio_media::annexb::{access_units, is_idr, parameter_sets};
 use kastio_media::avc::decoder_config;
 use kastio_media::mp4::TrackConfig;
 
@@ -20,50 +21,6 @@ fn fixture(name: &str) -> Vec<u8> {
             .join(name),
     )
     .unwrap()
-}
-
-/// Splits an Annex B stream into access units: a new one starts at an SPS,
-/// an SEI, or a slice once the current unit already holds a slice.
-fn access_units(stream: &[u8]) -> Vec<Vec<u8>> {
-    let mut units: Vec<Vec<u8>> = Vec::new();
-    let mut has_slice = false;
-    for nal in nal_units(stream) {
-        let t = nal_type(nal).unwrap();
-        let is_slice = matches!(t, 1 | 5);
-        if units.is_empty() || (has_slice && (matches!(t, 6..=8) || is_slice)) {
-            units.push(Vec::new());
-            has_slice = false;
-        }
-        let unit = units.last_mut().unwrap();
-        unit.extend_from_slice(&[0, 0, 0, 1]);
-        unit.extend_from_slice(nal);
-        has_slice |= is_slice;
-    }
-    units
-}
-
-/// Raw AAC frames and the AudioSpecificConfig from an ADTS stream.
-fn adts_frames(stream: &[u8]) -> (Vec<u8>, Vec<Vec<u8>>) {
-    let mut frames = Vec::new();
-    let mut asc = Vec::new();
-    let mut pos = 0;
-    while pos + 7 <= stream.len() {
-        let h = &stream[pos..pos + 7];
-        let header_len = if h[1] & 1 == 1 { 7 } else { 9 };
-        let len =
-            ((usize::from(h[3] & 3)) << 11) | (usize::from(h[4]) << 3) | usize::from(h[5] >> 5);
-        if asc.is_empty() {
-            let object = u16::from((h[2] >> 6) + 1);
-            let rate = u16::from((h[2] >> 2) & 0xf);
-            let channels = u16::from(((h[2] & 1) << 2) | (h[3] >> 6));
-            asc = ((object << 11) | (rate << 7) | (channels << 3))
-                .to_be_bytes()
-                .to_vec();
-        }
-        frames.push(stream[pos + header_len..pos + len].to_vec());
-        pos += len;
-    }
-    (asc, frames)
 }
 
 /// Muxes the fixture clip as a phone would send it: video at 30 fps and
@@ -96,7 +53,7 @@ fn mux() -> Vec<u8> {
         .into_iter()
         .enumerate()
         .map(|(i, au)| {
-            let key = nal_units(&au).any(|n| nal_type(n) == Some(5));
+            let key = is_idr(&au);
             (start + i as u64 * 33_333, 1, key, au)
         })
         .collect();
@@ -123,7 +80,7 @@ fn fixture_should_split_into_30_video_frames() {
 fn fixture_should_hold_two_keyframes() {
     let keys = access_units(&fixture("clip.h264"))
         .iter()
-        .filter(|au| nal_units(au).any(|n| nal_type(n) == Some(5)))
+        .filter(|au| is_idr(au))
         .count();
     assert_eq!(keys, 2);
 }

@@ -9,7 +9,8 @@ use std::path::PathBuf;
 use std::process::Command;
 use std::time::Duration;
 
-use kastio_media::annexb::{nal_type, nal_units, parameter_sets};
+use kastio_media::adts::frames;
+use kastio_media::annexb::{access_units, is_idr, parameter_sets};
 use kastio_proto::congestion::BitrateLimits;
 use kastio_proto::control::{AudioCapability, VideoCapability};
 use kastio_proto::negotiate::Capabilities;
@@ -23,38 +24,6 @@ fn fixture(name: &str) -> Vec<u8> {
     let dir =
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../crates/kastio-media/tests/fixtures");
     std::fs::read(dir.join(name)).unwrap()
-}
-
-/// Access units of an Annex B stream (see kastio-media's fixture test).
-fn access_units(stream: &[u8]) -> Vec<Vec<u8>> {
-    let mut units: Vec<Vec<u8>> = Vec::new();
-    let mut has_slice = false;
-    for nal in nal_units(stream) {
-        let t = nal_type(nal).unwrap();
-        let is_slice = matches!(t, 1 | 5);
-        if units.is_empty() || (has_slice && (matches!(t, 6..=8) || is_slice)) {
-            units.push(Vec::new());
-            has_slice = false;
-        }
-        let unit = units.last_mut().unwrap();
-        unit.extend_from_slice(&[0, 0, 0, 1]);
-        unit.extend_from_slice(nal);
-        has_slice |= is_slice;
-    }
-    units
-}
-
-fn adts_frames(stream: &[u8]) -> Vec<Vec<u8>> {
-    let mut frames = Vec::new();
-    let mut pos = 0;
-    while pos + 7 <= stream.len() {
-        let h = &stream[pos..pos + 7];
-        let header = if h[1] & 1 == 1 { 7 } else { 9 };
-        let len = (usize::from(h[3] & 3) << 11) | (usize::from(h[4]) << 3) | usize::from(h[5] >> 5);
-        frames.push(stream[pos + header..pos + len].to_vec());
-        pos += len;
-    }
-    frames
 }
 
 fn source_config(session: &SessionId, token: &Token) -> Config {
@@ -111,14 +80,14 @@ async fn record(out: &PathBuf) -> std::process::Output {
         source
             .send_frame(2, Flags::CONFIG, 0, &[0x11, 0x90])
             .unwrap();
-        let audio = adts_frames(&fixture("clip.aac"));
+        let audio = frames(&fixture("clip.aac")).1;
         let start = now().as_micros() as u64;
         let (mut v, mut a) = (0, 0);
         while v < units.len() || a < audio.len() {
             let tv = start + v as u64 * 33_333;
             let ta = start + a as u64 * 1_000_000 * 1024 / 48_000;
             if v < units.len() && (a >= audio.len() || tv <= ta) {
-                let key = nal_units(&units[v]).any(|n| nal_type(n) == Some(5));
+                let key = is_idr(&units[v]);
                 let flags = if key { Flags::KEY } else { Flags::NONE };
                 source.send_frame(1, flags, tv, &units[v]).unwrap();
                 v += 1;

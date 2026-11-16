@@ -58,6 +58,35 @@ pub fn parameter_sets(stream: &[u8]) -> Option<(&[u8], &[u8])> {
     Some((sps, pps))
 }
 
+/// Splits an Annex B elementary stream into access units, each with 4-byte
+/// start codes. A unit starts at an SEI, SPS or PPS, or at a slice once the
+/// current unit already holds one. Enough for streams without B-frames.
+#[must_use]
+pub fn access_units(stream: &[u8]) -> Vec<Vec<u8>> {
+    let mut units: Vec<Vec<u8>> = Vec::new();
+    let mut has_slice = false;
+    for nal in nal_units(stream) {
+        let kind = nal_type(nal).unwrap_or(0);
+        let is_slice = matches!(kind, 1 | NAL_IDR);
+        if units.is_empty() || (has_slice && (matches!(kind, 6..=8) || is_slice)) {
+            units.push(Vec::new());
+            has_slice = false;
+        }
+        if let Some(unit) = units.last_mut() {
+            unit.extend_from_slice(&[0, 0, 0, 1]);
+            unit.extend_from_slice(nal);
+        }
+        has_slice |= is_slice;
+    }
+    units
+}
+
+/// True if the access unit holds an IDR slice.
+#[must_use]
+pub fn is_idr(unit: &[u8]) -> bool {
+    nal_units(unit).any(|n| nal_type(n) == Some(NAL_IDR))
+}
+
 fn find_start_code(data: &[u8]) -> Option<usize> {
     data.windows(3).position(|w| w == [0, 0, 1])
 }
@@ -103,6 +132,19 @@ mod tests {
             parameter_sets(&stream),
             Some((&[0x67, 1][..], &[0x68, 2][..]))
         );
+    }
+
+    #[test]
+    fn access_units_should_start_new_unit_at_next_slice() {
+        let stream = [
+            0, 0, 1, 0x67, 1, 0, 0, 1, 0x65, 2, 0, 0, 1, 0x41, 3, 0, 0, 1, 0x41, 4,
+        ];
+        assert_eq!(access_units(&stream).len(), 3);
+    }
+
+    #[test]
+    fn is_idr_should_find_idr_slice() {
+        assert!(is_idr(&[0, 0, 1, 0x67, 1, 0, 0, 1, 0x65, 2]));
     }
 
     #[test]

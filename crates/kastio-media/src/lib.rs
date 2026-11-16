@@ -7,6 +7,7 @@
 #![forbid(unsafe_code)]
 
 pub mod aac;
+pub mod adts;
 pub mod annexb;
 pub mod avc;
 pub mod mp4;
