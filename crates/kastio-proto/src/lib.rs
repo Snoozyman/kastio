@@ -10,9 +10,11 @@
 #![forbid(unsafe_code)]
 
 pub mod auth;
+pub mod control;
 pub mod wire;
 
 pub use auth::{AuthError, Nonce, SessionId, Token, Transcript};
+pub use control::{Control, ControlError};
 pub use wire::{Flags, HEADER_LEN, Header, MAX_MESSAGE_LEN, MessageType, WireError};
 
 /// Protocol version this core implements, as sent in `hello`.

@@ -77,8 +77,23 @@ impl fmt::Debug for Token {
 }
 
 /// A one-time session id: 16 random bytes as 32 lowercase hex characters.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[serde(try_from = "String", into = "String")]
 pub struct SessionId(String);
+
+impl TryFrom<String> for SessionId {
+    type Error = AuthError;
+
+    fn try_from(text: String) -> Result<Self, AuthError> {
+        Self::parse(&text)
+    }
+}
+
+impl From<SessionId> for String {
+    fn from(id: SessionId) -> Self {
+        id.0
+    }
+}
 
 impl SessionId {
     /// Builds a session id from 16 random bytes.
@@ -119,8 +134,23 @@ impl SessionId {
 }
 
 /// A 16-byte random value sent in `hello`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(try_from = "String", into = "String")]
 pub struct Nonce([u8; NONCE_LEN]);
+
+impl TryFrom<String> for Nonce {
+    type Error = AuthError;
+
+    fn try_from(text: String) -> Result<Self, AuthError> {
+        Self::from_base64(&text)
+    }
+}
+
+impl From<Nonce> for String {
+    fn from(nonce: Nonce) -> Self {
+        nonce.to_base64()
+    }
+}
 
 impl Nonce {
     /// Wraps random bytes supplied by the caller.
