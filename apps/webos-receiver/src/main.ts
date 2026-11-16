@@ -23,6 +23,9 @@ const video = document.getElementById("video") as HTMLVideoElement;
 
 let session: CastSession | null = null;
 let player: Player | null = null;
+let currentUri: string | null = null;
+/** Callbacks from a session replaced by a newer one are ignored. */
+let generation = 0;
 let closeTimer: ReturnType<typeof setTimeout> | null = null;
 
 function show(text: string): void {
@@ -74,6 +77,7 @@ function closeApp(afterMs: number): void {
 function describe(event: Extract<SinkEvent, { type: "closed" }>): string {
   switch (event.reason) {
     case "bye":
+      return "Casting stopped on the phone";
     case "local":
       return "Casting ended";
     case "silence":
@@ -86,6 +90,11 @@ function describe(event: Extract<SinkEvent, { type: "closed" }>): string {
 }
 
 function start(params: LaunchParams): void {
+  // webOS can deliver the same launch twice; one session per connect URI.
+  if (params.uri === currentUri) return;
+  currentUri = params.uri;
+  const gen = ++generation;
+  const current = () => gen === generation;
   session?.close();
   player?.stop();
   if (closeTimer !== null) clearTimeout(closeTimer);
@@ -94,6 +103,8 @@ function start(params: LaunchParams): void {
   player = p;
   const s = new CastSession(params, { name: "LG TV", capabilities: capabilities() }, {
     onEvent: (event) => {
+      if (!current()) return;
+      console.info("kastio event", JSON.stringify(event));
       if (event.type === "peer") show(`Connecting to ${event.name}…`);
       if (event.type === "state" && event.state === "streaming") status.hidden = true;
     },
@@ -105,11 +116,15 @@ function start(params: LaunchParams): void {
     onAudio: (segment) => p.push("audio", segment),
     onClosed: (event) => {
       p.stop();
+      if (!current()) return;
+      currentUri = null;
       show(describe(event));
       closeApp(event.reason === "bye" || event.reason === "local" ? CLOSE_AFTER_BYE_MS : CLOSE_AFTER_ERROR_MS);
     },
   });
   session = s;
+  // For the web inspector (developer mode): kastio.player.debug().
+  (window as unknown as { kastio: unknown }).kastio = { player: p, session: s };
   try {
     s.start();
   } catch (e) {
@@ -117,7 +132,10 @@ function start(params: LaunchParams): void {
     closeApp(CLOSE_AFTER_ERROR_MS);
   }
   // Tell the phone how much is buffered; latency is measured on the phone side.
-  setInterval(() => s.report(p.lag() * 1000, 0, 0), 1000);
+  const reporter = setInterval(() => {
+    if (current()) s.report(p.lag() * 1000, 0, 0);
+    else clearInterval(reporter);
+  }, 1000);
 }
 
 async function main(): Promise<void> {

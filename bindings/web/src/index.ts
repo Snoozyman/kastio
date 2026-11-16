@@ -105,6 +105,8 @@ export class CastSession {
   private sink: Sink | null = null;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private closedReported = false;
+  /** Messages and bytes received, for diagnosis. */
+  readonly received = { messages: 0, bytes: 0 };
   private readonly target: Target;
   private readonly params: LaunchParams;
   private readonly options: Options;
@@ -145,6 +147,8 @@ export class CastSession {
       if (!this.sink) return;
       // Text frames are never valid; an empty input makes the core fail with 1003.
       const data = message.data instanceof ArrayBuffer ? new Uint8Array(message.data) : new Uint8Array(0);
+      this.received.messages++;
+      this.received.bytes += data.length;
       this.sink.handleInput(data, now());
       this.pump();
     };

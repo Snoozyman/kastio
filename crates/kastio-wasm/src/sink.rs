@@ -323,7 +323,12 @@ impl Sink {
             },
             None => None,
         };
-        let video_muxer = Muxer::live(vec![video_config], fps);
+        // Video is gapless: each frame waits for the next and lasts until it.
+        // A phone only sends frames when the screen changes, and Chromium's
+        // MSE treats a gap of more than twice the previous frame's duration
+        // as a discontinuity and drops every frame until the next keyframe.
+        // Audio arrives continuously, so it stays live.
+        let video_muxer = Muxer::new(vec![video_config], fps);
         self.video_out.push_back(video_muxer.init_segment());
         self.video.muxer = Some(video_muxer);
         if let (Some(audio), Some(config)) = (self.audio.as_mut(), audio_config) {
@@ -393,5 +398,43 @@ impl Sink {
             Track::Video(v) => Some((v.width, v.height, v.fps)),
             Track::Audio(_) => None,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use kastio_media::Muxer;
+    use kastio_media::mp4::TrackConfig;
+
+    /// tfdt and the first sample duration of a moof+mdat fragment.
+    fn timing(fragment: &[u8]) -> (u64, u32) {
+        let tfdt = fragment.windows(4).position(|w| w == b"tfdt").unwrap();
+        let base = u64::from_be_bytes(fragment[tfdt + 8..tfdt + 16].try_into().unwrap());
+        let trun = fragment.windows(4).position(|w| w == b"trun").unwrap();
+        // trun: type, version+flags, sample count, data offset, then duration.
+        let duration = u32::from_be_bytes(fragment[trun + 16..trun + 20].try_into().unwrap());
+        (base, duration)
+    }
+
+    #[test]
+    fn video_fragments_should_leave_no_gap_when_frames_pause() {
+        let video = TrackConfig::Video {
+            id: 1,
+            width: 1920,
+            height: 1080,
+            avcc: vec![1, 0x64, 0, 0x28, 0xff, 0xe1, 0, 1, 0x67, 1, 0, 1, 0x68],
+        };
+        let mut muxer = Muxer::new(vec![video], 30);
+        let frame = [0, 0, 0, 1, 0x41, 0];
+        // 30 fps, then a still screen sends a frame only every 100 ms.
+        let mut out = Vec::new();
+        for pts in [0, 33_333, 66_666, 166_666, 266_666] {
+            let bytes = muxer.push(1, pts, false, &frame).unwrap();
+            if !bytes.is_empty() {
+                out.push(timing(&bytes));
+            }
+        }
+        let gapless = out.windows(2).all(|w| w[0].0 + u64::from(w[0].1) == w[1].0);
+        assert!(gapless, "{out:?}");
     }
 }

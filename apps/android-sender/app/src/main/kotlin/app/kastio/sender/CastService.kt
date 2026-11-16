@@ -107,6 +107,7 @@ class CastService : Service(), KastioSource.Listener {
                 Log.i(TAG, "kastio-launch-params " + Pairing.launchParams(uri, token))
             }
 
+            if (BuildConfig.DEBUG) logStats()
             // The video encoder starts once select says what the TV accepted.
             if (withAudio) audio = AudioEncoder(source, projection).also { it.start() }
             state.value = CastState.WAITING
@@ -115,6 +116,14 @@ class CastService : Service(), KastioSource.Listener {
             Toast.makeText(this, getString(R.string.cast_failed, e.message), Toast.LENGTH_LONG).show()
             finishCast()
         }
+    }
+
+    /** Debug builds: congestion figures every 2 s, for tuning on real networks. */
+    private fun logStats() {
+        val s = source ?: return
+        val st = s.stats()
+        Log.i(TAG, "stats bitrate=${st.bitrate} queueMs=${st.sendQueueMs} rttMs=${st.rttMs} sent=${st.framesSent} dropped=${st.framesDropped} sinkLatencyMs=${st.latencyMs}")
+        main.postDelayed(::logStats, 2000)
     }
 
     private fun capabilities(video: VideoEncoder, withAudio: Boolean): String {
@@ -139,6 +148,7 @@ class CastService : Service(), KastioSource.Listener {
     }
 
     private fun finishCast() {
+        main.removeCallbacksAndMessages(null)
         source?.stop()
         audio?.stop()
         audio = null
