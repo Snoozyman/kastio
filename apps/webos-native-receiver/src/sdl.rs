@@ -120,14 +120,17 @@ impl Sdl {
             if kind == EVENT_QUIT {
                 result = Some(Input::Exit);
             } else if kind == EVENT_KEYUP {
-                // SDL_KeyboardEvent: type, timestamp, windowID, state, repeat,
-                // two padding bytes, then keysym.scancode at offset 16.
-                let scancode = i32::from_ne_bytes([bytes[16], bytes[17], bytes[18], bytes[19]]);
+                // Standard SDL2 puts keysym.scancode at offset 16. LG's SDL
+                // build has four more bytes first (measured on webOS 22:
+                // Back arrives as 482 at offset 20), so try 20, then 16.
+                let at = |i: usize| {
+                    i32::from_ne_bytes([bytes[i], bytes[i + 1], bytes[i + 2], bytes[i + 3]])
+                };
+                let is_exit =
+                    |s: i32| matches!(s, SCANCODE_WEBOS_BACK | SCANCODE_AC_BACK | SCANCODE_ESCAPE);
+                let scancode = if is_exit(at(20)) { at(20) } else { at(16) };
                 crate::log::line(&format!("sdl: key up, scancode {scancode}"));
-                if matches!(
-                    scancode,
-                    SCANCODE_WEBOS_BACK | SCANCODE_AC_BACK | SCANCODE_ESCAPE
-                ) {
+                if is_exit(scancode) {
                     result = Some(Input::Exit);
                 }
             }
