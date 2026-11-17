@@ -36,6 +36,9 @@ class VideoEncoder(val quality: Quality) {
 
     @Volatile private var configSent = false
 
+    /** Set before stop(); the callback thread then leaves the codec alone. */
+    @Volatile private var stopping = false
+
     /**
      * Starts encoding at the size and rate the TV accepted in `select`,
      * which never exceed [quality] and [FPS]. With [fill], a landscape screen
@@ -126,6 +129,7 @@ class VideoEncoder(val quality: Quality) {
     }
 
     fun stop() {
+        stopping = true
         renderer?.release()
         renderer = null
         try {
@@ -140,9 +144,16 @@ class VideoEncoder(val quality: Quality) {
         override fun onInputBufferAvailable(codec: MediaCodec, index: Int) = Unit
 
         override fun onOutputBufferAvailable(codec: MediaCodec, index: Int, info: MediaCodec.BufferInfo) {
-            val buffer = codec.getOutputBuffer(index)
-            if (buffer != null && info.size > 0) send(source, buffer, info)
-            codec.releaseOutputBuffer(index, false)
+            if (stopping) return
+            // stop() runs on another thread and can win the race after the
+            // check above; a buffer that loses it is simply dropped.
+            try {
+                val buffer = codec.getOutputBuffer(index)
+                if (buffer != null && info.size > 0) send(source, buffer, info)
+                codec.releaseOutputBuffer(index, false)
+            } catch (e: IllegalStateException) {
+                Log.i(TAG, "encoder stopped while a buffer was out: ${e.message}")
+            }
         }
 
         override fun onError(codec: MediaCodec, e: MediaCodec.CodecException) {
