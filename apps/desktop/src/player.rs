@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 use winit::application::ApplicationHandler;
-use winit::dpi::LogicalSize;
+use winit::dpi::{LogicalSize, PhysicalSize};
 use winit::event::{ElementState, KeyEvent, StartCause, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{Key, NamedKey};
@@ -36,12 +36,40 @@ struct App {
     renderer: Option<Renderer>,
     /// The status badge is shown while casting unless hidden with I.
     badge: bool,
+    /// The window has taken the picture's shape.
+    shaped: bool,
 }
 
 impl App {
     fn redraw(&self) {
         if let Some(w) = &self.window {
             w.request_redraw();
+        }
+    }
+
+    /// Gives the window the picture's shape once, at the start of the cast,
+    /// so there are no bars until the user resizes it.
+    fn take_shape(&mut self, width: u32, height: u32) {
+        let Some(window) = &self.window else {
+            return;
+        };
+        if window.fullscreen().is_some() {
+            return;
+        }
+        let current = window.inner_size();
+        let screen = window
+            .current_monitor()
+            .map(|m| m.size())
+            .unwrap_or(current);
+        let (w, h) = shape_to(current.width, width, height, screen.height * 9 / 10);
+        // `Some` means the size was applied at once (Wayland does this), and
+        // no Resized event follows: tell the renderer here, or it keeps
+        // drawing at the old size and the compositor stretches the picture.
+        if let (Some(applied), Some(r)) = (
+            window.request_inner_size(PhysicalSize::new(w, h)),
+            &mut self.renderer,
+        ) {
+            r.resize(applied.width, applied.height);
         }
     }
 
@@ -182,6 +210,10 @@ impl App {
         };
         if let (Some(frame), Some(r)) = (frame, &mut self.renderer) {
             r.set_picture(&frame);
+            if !self.shaped {
+                self.shaped = true;
+                self.take_shape(frame.width, frame.height);
+            }
             self.redraw();
         }
         event_loop.set_control_flow(match wait {
@@ -256,6 +288,7 @@ pub fn run() -> ExitCode {
         window: None,
         renderer: None,
         badge: true,
+        shaped: false,
     };
     let result = event_loop.run_app(&mut app);
     // Ends the cast if the window went first; the receiver then says bye.
@@ -267,5 +300,44 @@ pub fn run() -> ExitCode {
             eprintln!("kastio play: {e}");
             ExitCode::FAILURE
         }
+    }
+}
+
+/// A window size with the picture's shape: the current width and a matching
+/// height, narrowed if that height would exceed `max_height`.
+fn shape_to(
+    window_width: u32,
+    picture_width: u32,
+    picture_height: u32,
+    max_height: u32,
+) -> (u32, u32) {
+    let (pw, ph) = (
+        u64::from(picture_width.max(1)),
+        u64::from(picture_height.max(1)),
+    );
+    let mut w = u64::from(window_width.max(1));
+    let mut h = w * ph / pw;
+    if h > u64::from(max_height) {
+        h = u64::from(max_height.max(1));
+        w = h * pw / ph;
+    }
+    (
+        u32::try_from(w).unwrap_or(u32::MAX),
+        u32::try_from(h).unwrap_or(u32::MAX),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shape_to_should_keep_width_for_wide_picture() {
+        assert_eq!(shape_to(1920, 1920, 848, 1300), (1920, 848));
+    }
+
+    #[test]
+    fn shape_to_should_narrow_tall_picture_to_fit_screen() {
+        assert_eq!(shape_to(1280, 480, 1072, 972), (435, 972));
     }
 }
