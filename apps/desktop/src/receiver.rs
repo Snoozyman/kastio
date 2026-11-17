@@ -1,15 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The network side of the receiver, on its own thread: announce on the local
-//! network, take a launch from the phone, run the Kastio session as a sink and
-//! decode what arrives. Every 200 ms it measures how the cast is doing and
-//! reports it to the phone and the window. After a cast it announces again.
+//! The network side of the player, on its own thread: run one Kastio session
+//! as a sink and decode what arrives. Every 200 ms it measures how the cast is
+//! doing and reports it to the phone and the window.
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use kastio_discovery::announce::{Announcer, Identity, SSDP_PORT};
 use kastio_proto::congestion::BitrateLimits;
 use kastio_proto::control::{AudioCapability, Track, VideoCapability};
 use kastio_proto::negotiate::Capabilities;
@@ -26,23 +24,21 @@ use crate::video::{Frame, VideoDecoder};
 /// What the receiver tells the window.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Status {
-    /// Discoverable under this name, no cast running.
-    Waiting(String),
     /// A phone is casting.
     Casting,
     /// A new picture is in the shared queue.
     NewPicture,
     /// A new measurement is in the shared slot.
     Health,
+    /// The cast is over, for this reason.
+    Ended(String),
 }
 
 /// What the window asks of the receiver.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Command {
-    /// End the current cast and wait for the next.
+    /// End the cast.
     EndCast,
-    /// End any cast and stop.
-    Quit,
 }
 
 /// State the receiver and the window share.
@@ -68,73 +64,25 @@ const UNDERRUN_SPAN: Duration = Duration::from_secs(5);
 /// Where the receiver reports to; returns false once the window is gone.
 pub type Notify = Box<dyn Fn(Status) -> bool + Send>;
 
-enum After {
-    NextCast,
-    Quit,
-}
-
-/// Runs until [`Command::Quit`] or the window goes away.
-pub fn run(
-    name: &str,
-    seed: &str,
+/// Plays the cast the launch parameters describe, then reports
+/// [`Status::Ended`].
+pub fn play(
+    launch: &str,
     shared: &Shared,
     notify: &Notify,
     mut commands: UnboundedReceiver<Command>,
 ) {
-    let runtime = match tokio::runtime::Builder::new_current_thread()
+    let reason = match tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
     {
-        Ok(rt) => rt,
-        Err(e) => {
-            eprintln!("receiver: no runtime: {e}");
-            return;
-        }
+        Ok(runtime) => runtime
+            .block_on(cast(launch, shared, notify, &mut commands))
+            .unwrap_or_else(|e| format!("cast failed: {e}")),
+        Err(e) => format!("no runtime: {e}"),
     };
-    let identity = Identity::new(seed, name.to_owned(), "Kastio desktop".into());
-    runtime.block_on(async {
-        loop {
-            if !notify(Status::Waiting(name.to_owned())) {
-                return;
-            }
-            let announcer = match Announcer::bind(identity.clone(), SSDP_PORT).await {
-                Ok(a) => a,
-                Err(e) => {
-                    eprintln!("receiver: cannot announce: {e}");
-                    tokio::time::sleep(Duration::from_secs(5)).await;
-                    continue;
-                }
-            };
-            let launch = tokio::select! {
-                launch = announcer.wait_for_launch() => launch,
-                command = commands.recv() => match command {
-                    Some(Command::EndCast) => continue,
-                    Some(Command::Quit) | None => return,
-                },
-            };
-            drop(announcer);
-            let launch = match launch {
-                Ok(json) => json,
-                Err(e) => {
-                    eprintln!("receiver: announce failed: {e}");
-                    continue;
-                }
-            };
-            let result = cast(&launch, shared, notify, &mut commands).await;
-            sync::write(&shared.clock, None);
-            shared
-                .pictures
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .clear();
-            *shared.health.lock().unwrap_or_else(PoisonError::into_inner) = None;
-            match result {
-                Ok(After::NextCast) => {}
-                Ok(After::Quit) => return,
-                Err(e) => eprintln!("receiver: cast failed: {e}"),
-            }
-        }
-    });
+    sync::write(&shared.clock, None);
+    notify(Status::Ended(reason));
 }
 
 fn sink_config(token: Token, session: SessionId) -> Result<Config, String> {
@@ -256,7 +204,7 @@ async fn cast(
     shared: &Shared,
     notify: &Notify,
     commands: &mut UnboundedReceiver<Command>,
-) -> Result<After, String> {
+) -> Result<String, String> {
     let params: serde_json::Value = serde_json::from_str(launch).map_err(|e| e.to_string())?;
     let connect_uri = params["uri"].as_str().ok_or("launch parameters lack uri")?;
     let token = Token::from_base64url(
@@ -278,8 +226,8 @@ async fn cast(
     let mut delay = Duration::ZERO;
     let mut meter = Meter::new(Instant::now());
     let mut tick = tokio::time::interval(REPORT_EVERY);
-    let mut quitting = false;
-    loop {
+    let mut ending = false;
+    let reason = loop {
         tokio::select! {
             _ = tick.tick() => {
                 let health = meter.measure(Instant::now(), handle.stats().rtt, output.as_ref());
@@ -340,32 +288,23 @@ async fn cast(
                                     queue.pop_front();
                                 }
                             }
-                            if !notify(Status::NewPicture) {
+                            if !notify(Status::NewPicture) && !ending {
                                 handle.close(Some("closed on the desktop".into()));
-                                quitting = true;
+                                ending = true;
                             }
                         }
                     }
                 }
-                Some(Event::Closed(reason)) => {
-                    eprintln!("receiver: cast ended: {reason:?}");
-                    break;
-                }
-                None => break,
+                Some(Event::Closed(reason)) => break format!("{reason:?}"),
+                None => break "connection closed".to_owned(),
                 Some(_) => {}
             },
-            command = commands.recv(), if !quitting => match command {
-                Some(Command::EndCast) => handle.close(Some("closed on the desktop".into())),
-                Some(Command::Quit) | None => {
-                    handle.close(Some("closed on the desktop".into()));
-                    quitting = true;
-                }
-            },
+            _ = commands.recv(), if !ending => {
+                // An explicit end, or the window and app went away.
+                handle.close(Some("closed on the desktop".into()));
+                ending = true;
+            }
         }
-    }
-    Ok(if quitting {
-        After::Quit
-    } else {
-        After::NextCast
-    })
+    };
+    Ok(reason)
 }

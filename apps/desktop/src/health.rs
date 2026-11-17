@@ -44,10 +44,15 @@ pub enum Level {
 }
 
 impl Health {
+    /// No media for a while.
+    #[must_use]
+    pub fn is_stalled(&self) -> bool {
+        self.silence >= STALL
+    }
+
     #[must_use]
     pub fn level(&self) -> Level {
-        if self.silence >= STALL || self.latency > POOR_LATENCY || self.underruns >= MANY_UNDERRUNS
-        {
+        if self.is_stalled() || self.latency > POOR_LATENCY || self.underruns >= MANY_UNDERRUNS {
             Level::Poor
         } else if self.latency > TARGET_LATENCY
             || self.underruns > 0
@@ -72,7 +77,7 @@ impl Health {
                 match self.level() {
                     Level::Good => "GOOD",
                     Level::Fair => "FAIR",
-                    Level::Poor if self.silence >= STALL => "STALLED",
+                    Level::Poor if self.is_stalled() => "STALLED",
                     Level::Poor => "POOR",
                 },
                 self.latency.as_millis()

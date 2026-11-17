@@ -1132,6 +1132,7 @@ dependencies = [
  "kastio-proto",
  "kastio-transport",
  "pollster",
+ "serde",
  "serde_json",
  "tokio",
  "wgpu",

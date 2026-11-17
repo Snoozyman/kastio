@@ -287,11 +287,6 @@ impl Renderer {
         self.surface.configure(&self.device, &self.config);
     }
 
-    /// Forgets the last picture, so the window goes black.
-    pub fn clear_picture(&mut self) {
-        self.planes = None;
-    }
-
     /// Uploads a decoded picture for the next draw.
     pub fn set_picture(&mut self, frame: &Frame) {
         let size = (frame.width, frame.height);
