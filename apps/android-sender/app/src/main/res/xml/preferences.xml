@@ -20,6 +20,13 @@
         app:summary="@string/pref_audio_summary"
         app:title="@string/pref_audio" />
 
+    <SwitchPreferenceCompat
+        app:defaultValue="false"
+        app:dependency="audio"
+        app:key="phone_sound"
+        app:summary="@string/pref_phone_sound_summary"
+        app:title="@string/pref_phone_sound" />
+
     <Preference
         app:key="add_tile"
         app:summary="@string/pref_tile_summary"

@@ -12,6 +12,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.hardware.display.VirtualDisplay
+import android.media.AudioManager
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
 import android.net.ConnectivityManager
@@ -48,6 +49,7 @@ class CastService : Service(), KastioSource.Listener {
     private val scope = MainScope()
     private var launched: Launcher.Launched? = null
     private var limitScheduled = false
+    private var mutedPhone = false
     private var source: KastioSource? = null
     private var projection: MediaProjection? = null
     private var display: VirtualDisplay? = null
@@ -124,7 +126,10 @@ class CastService : Service(), KastioSource.Listener {
 
             if (BuildConfig.DEBUG) logStats()
             // The video encoder starts once select says what the TV accepted.
-            if (withAudio) audio = AudioEncoder(source, projection).also { it.start() }
+            if (withAudio) {
+                audio = AudioEncoder(source, projection).also { it.start() }
+                if (!settings.phoneSound) mutePhone()
+            }
             state.value = CastState.WAITING
         } catch (e: Exception) {
             Log.e(TAG, "cast failed to start", e)
@@ -158,6 +163,27 @@ class CastService : Service(), KastioSource.Listener {
             Log.w(TAG, "launch failed", e)
             Toast.makeText(this, getString(R.string.cast_failed, e.message), Toast.LENGTH_LONG).show()
             finishCast()
+        }
+    }
+
+    /**
+     * Silences the phone's media output while the TV plays the sound. The
+     * mute flag keeps the user's volume level, and a volume key undoes it if
+     * the app dies mid-cast. Playback capture still receives the audio.
+     */
+    private fun mutePhone() {
+        val am = getSystemService(AudioManager::class.java)
+        if (am.isStreamMute(AudioManager.STREAM_MUSIC)) return
+        am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_MUTE, 0)
+        mutedPhone = true
+    }
+
+    private fun unmutePhone() {
+        if (!mutedPhone) return
+        mutedPhone = false
+        val am = getSystemService(AudioManager::class.java)
+        if (am.isStreamMute(AudioManager.STREAM_MUSIC)) {
+            am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_UNMUTE, 0)
         }
     }
 
@@ -205,6 +231,7 @@ class CastService : Service(), KastioSource.Listener {
         source?.stop()
         audio?.stop()
         audio = null
+        unmutePhone()
         display?.release()
         display = null
         video?.stop()

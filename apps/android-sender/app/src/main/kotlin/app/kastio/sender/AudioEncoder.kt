@@ -82,9 +82,21 @@ class AudioEncoder(private val source: KastioSource, projection: MediaProjection
         val info = MediaCodec.BufferInfo()
         val stamp = AudioTimestamp()
         var frames = 0L
+        var peak = 0
+        var levelFrames = 0L
         while (running) {
             val read = record.read(pcm, 0, pcm.size)
             if (read <= 0) continue
+            if (BuildConfig.DEBUG) {
+                // Shows whether capture still hears the apps, e.g. while the phone is muted.
+                peak = maxOf(peak, peakOf(pcm, read))
+                levelFrames += read / BYTES_PER_FRAME
+                if (levelFrames >= SAMPLE_RATE * 2L) {
+                    Log.i(TAG, "audio peak $peak of 32767")
+                    peak = 0
+                    levelFrames = 0
+                }
+            }
             val pts = ptsOf(frames, stamp)
             frames += read / BYTES_PER_FRAME
             val input = codec.dequeueInputBuffer(10_000)
@@ -147,5 +159,18 @@ class AudioEncoder(private val source: KastioSource, projection: MediaProjection
         private const val BYTES_PER_FRAME = 4
         /** One AAC frame's worth of PCM: 1024 stereo 16-bit frames. */
         private const val CHUNK_BYTES = 1024 * BYTES_PER_FRAME
+        private const val TAG = "Kastio"
+
+        /** The loudest sample in [length] bytes of 16-bit little-endian PCM, 0 to 32767. */
+        fun peakOf(pcm: ByteArray, length: Int): Int {
+            var peak = 0
+            var i = 0
+            while (i + 1 < length) {
+                val sample = (pcm[i].toInt() and 0xff) or (pcm[i + 1].toInt() shl 8)
+                peak = maxOf(peak, minOf(32767, kotlin.math.abs(sample)))
+                i += 2
+            }
+            return peak
+        }
     }
 }
