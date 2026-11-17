@@ -22,6 +22,7 @@ object Devices {
         context.settingsStore.edit { prefs ->
             if (device == null) prefs.remove(SAVED) else prefs[SAVED] = encode(device)
         }
+        CastWidget.refresh(context)
     }
 
     /** Remembers the TV's SSAP client key, if [id] is still the saved device. */

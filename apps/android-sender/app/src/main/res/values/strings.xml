@@ -67,5 +67,13 @@
     <string name="device_not_found">%1$s was not found on this Wi-Fi</string>
     <!-- The play flavour fills this with its GPL section 7 permission. -->
     <string name="licences_exception" translatable="false"></string>
+    <string name="widget_description">Cast to your TV from the home screen</string>
+    <string name="widget_ready">Ready to cast</string>
+    <string name="widget_connecting">Connecting…</string>
+    <string name="widget_casting">Casting</string>
+    <string name="widget_no_device">Choose a TV to cast to</string>
+    <string name="widget_cast">Cast</string>
+    <string name="widget_stop">Stop</string>
+    <string name="widget_choose">Choose</string>
     <string name="cast_failed">Kastio could not start: %1$s</string>
 </resources>

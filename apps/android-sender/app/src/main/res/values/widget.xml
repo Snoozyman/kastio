@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- Widget colours before Android 12; values-v31 follows the system palette. -->
+<resources>
+    <color name="widget_surface">#FF101418</color>
+    <color name="widget_text">#FFE8EAED</color>
+    <color name="widget_text_secondary">#FF9AA0A6</color>
+    <color name="widget_accent">@color/kastio_teal</color>
+    <color name="widget_on_accent">#FFFFFFFF</color>
+    <dimen name="widget_radius">16dp</dimen>
+</resources>

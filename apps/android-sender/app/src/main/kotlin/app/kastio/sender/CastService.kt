@@ -133,6 +133,7 @@ class CastService : Service(), KastioSource.Listener {
                 if (!settings.phoneSound) mutePhone()
             }
             state.value = CastState.WAITING
+            CastWidget.refresh(this)
         } catch (e: Exception) {
             Log.e(TAG, "cast failed to start", e)
             Toast.makeText(this, getString(R.string.cast_failed, e.message), Toast.LENGTH_LONG).show()
@@ -244,6 +245,7 @@ class CastService : Service(), KastioSource.Listener {
         source?.close()
         source = null
         state.value = CastState.IDLE
+        CastWidget.refresh(this)
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
@@ -297,6 +299,7 @@ class CastService : Service(), KastioSource.Listener {
         when (state) {
             KastioSource.STATE_STREAMING -> main.post {
                 Companion.state.value = CastState.STREAMING
+                CastWidget.refresh(this)
                 getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification(streaming = true))
                 scheduleLimit()
             }
