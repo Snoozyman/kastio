@@ -12,6 +12,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.hardware.display.VirtualDisplay
+import android.content.res.Configuration
 import android.hardware.display.DisplayManager
 import android.media.AudioManager
 import android.media.projection.MediaProjection
@@ -108,7 +109,7 @@ class CastService : Service(), KastioSource.Listener {
             val source = KastioSource.listen(
                 KastioSource.Config(
                     deviceName = Build.MODEL.take(64),
-                    capabilitiesJson = capabilities(video, withAudio),
+                    capabilitiesJson = capabilities(video, withAudio, frameSize(video.quality)),
                     token = token,
                     sessionId = sessionId,
                     port = advertise.port,
@@ -198,10 +199,23 @@ class CastService : Service(), KastioSource.Listener {
         main.postDelayed(::logStats, 2000)
     }
 
-    private fun capabilities(video: VideoEncoder, withAudio: Boolean): String {
-        val q = video.quality
+    /**
+     * TVs get the fixed landscape frame; a desktop sink gets the screen's own
+     * shape at the start of the cast (spec, MVP profile), so its window shows
+     * no bars. `select` then picks this size.
+     */
+    private fun frameSize(quality: Quality): Pair<Int, Int> {
+        val kind = runBlocking { Devices.load(this@CastService) }?.kind
+        if (kind != DeviceKind.KASTIO_SINK) return quality.width to quality.height
+        val mode = getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY).mode
+        val landscape = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+        return FillCrop.desktopFrame(mode.physicalWidth, mode.physicalHeight, landscape, quality.width, quality.height)
+    }
+
+    private fun capabilities(video: VideoEncoder, withAudio: Boolean, size: Pair<Int, Int>): String {
+        val (width, height) = size
         val videoCaps = video.profiles.joinToString(",") { profile ->
-            "{\"codec\":\"h264\",\"profile\":\"$profile\",\"maxWidth\":${q.width},\"maxHeight\":${q.height},\"maxFps\":${VideoEncoder.FPS}}"
+            "{\"codec\":\"h264\",\"profile\":\"$profile\",\"maxWidth\":$width,\"maxHeight\":$height,\"maxFps\":${VideoEncoder.FPS}}"
         }
         val audioCaps = if (withAudio) {
             "{\"codec\":\"aac-lc\",\"rates\":[${AudioEncoder.SAMPLE_RATE}],\"channels\":${AudioEncoder.CHANNELS}}"
@@ -319,6 +333,15 @@ class CastService : Service(), KastioSource.Listener {
         main.post { startVideo(selectJson) }
     }
 
+    /**
+     * "Fill the TV screen" crops for a 16:9 TV. A desktop window can be any
+     * shape, so Kastio sinks always get the whole screen.
+     */
+    private fun fillsScreen(): Boolean {
+        val kind = launched?.device?.kind ?: runBlocking { Devices.load(this@CastService) }?.kind
+        return kind == DeviceKind.LG_TV && runBlocking { loadSettings() }.fillTv
+    }
+
     private fun startVideo(selectJson: String) {
         val video = video ?: return
         val source = source ?: return
@@ -335,7 +358,7 @@ class CastService : Service(), KastioSource.Listener {
                 track.getInt("width"),
                 track.getInt("height"),
                 track.getInt("fps"),
-                fill = runBlocking { loadSettings() }.fillTv,
+                fill = fillsScreen(),
                 panelWidth = panel.physicalWidth,
                 panelHeight = panel.physicalHeight,
             )

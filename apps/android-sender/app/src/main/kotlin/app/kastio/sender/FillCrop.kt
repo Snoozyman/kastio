@@ -36,6 +36,22 @@ object FillCrop {
         }
     }
 
+    /**
+     * The frame for a desktop sink, which shows the screen's own shape
+     * (spec, MVP profile): the panel in its current orientation, scaled to
+     * fit the [boxWidth] x [boxHeight] quality box, each side rounded down to
+     * a multiple of 16 for hardware encoders (under 1% off the exact shape).
+     */
+    fun desktopFrame(panelWidth: Int, panelHeight: Int, landscape: Boolean, boxWidth: Int, boxHeight: Int): Pair<Int, Int> {
+        val long = maxOf(panelWidth, panelHeight).toDouble()
+        val short = minOf(panelWidth, panelHeight).toDouble()
+        val (w, h) = if (landscape) long to short else short to long
+        val scale = minOf(boxWidth / w, boxHeight / h)
+        return floor16(w * scale).coerceAtMost(boxWidth) to floor16(h * scale).coerceAtMost(boxHeight)
+    }
+
+    private fun floor16(value: Double): Int = maxOf(16, (value / 16).toInt() * 16)
+
     /** Video buffers want even sizes. */
     private fun even(value: Double): Int = (value / 2).roundToInt() * 2
 }
