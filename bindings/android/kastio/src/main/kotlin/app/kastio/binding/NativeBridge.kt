@@ -38,6 +38,8 @@ internal object NativeBridge {
     external fun stats(handle: Long, out: LongArray)
 
     @JvmStatic
+    external fun reselect(handle: Long, capabilitiesJson: String): Int
+
     external fun close(handle: Long)
 
     @JvmStatic

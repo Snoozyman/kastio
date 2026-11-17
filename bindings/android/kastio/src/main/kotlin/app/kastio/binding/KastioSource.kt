@@ -81,6 +81,16 @@ class KastioSource private constructor(private var handle: Long) : AutoCloseable
         Stats(v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7].toInt())
     }
 
+    /**
+     * Renegotiates mid-cast with new capabilities (same JSON as at listen),
+     * for example a new screen shape after rotation. On success the listener
+     * gets [Listener.onSelect] with the new `select`: set the encoder up for
+     * it and send CONFIG then a KEY frame. Returns false if refused.
+     */
+    fun reselect(capabilitiesJson: String): Boolean = lock.read {
+        handle != 0L && NativeBridge.reselect(handle, capabilitiesJson) == STATUS_OK
+    }
+
     /** Ends the session with `bye`; the listener still reports the close. */
     fun stop() = lock.read {
         if (handle != 0L) NativeBridge.close(handle)

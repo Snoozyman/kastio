@@ -18,7 +18,8 @@ use jni::{Env, EnvUnowned, JValue, JavaVM, jni_sig, jni_str};
 use kastio_ffi::kastio_status::{KASTIO_ERR_INVALID_ARG, KASTIO_OK};
 use kastio_ffi::{
     kastio_callbacks, kastio_close, kastio_config, kastio_frame, kastio_free, kastio_get_stats,
-    kastio_last_error, kastio_send_frame, kastio_session, kastio_source_listen, kastio_stats,
+    kastio_last_error, kastio_send_frame, kastio_session, kastio_source_listen,
+    kastio_source_reselect, kastio_stats,
 };
 
 /// What the callbacks need: the VM and the Kotlin listener.
@@ -313,6 +314,30 @@ pub extern "system" fn Java_app_kastio_binding_NativeBridge_stats<'caller>(
             out.set_region(env, 0, &values)
         })
         .resolve::<ThrowRuntimeExAndDefault>();
+}
+
+/// Renegotiates with new capabilities JSON. Returns a `kastio_status`.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_app_kastio_binding_NativeBridge_reselect<'caller>(
+    mut unowned: EnvUnowned<'caller>,
+    _class: JClass<'caller>,
+    handle: jlong,
+    capabilities_json: JString<'caller>,
+) -> jint {
+    unowned
+        .with_env(|_env| -> Result<jint, JniError> {
+            let Some(bridge) = bridge(handle) else {
+                return Ok(KASTIO_ERR_INVALID_ARG as jint);
+            };
+            let Ok(caps) = CString::new(capabilities_json.to_string()) else {
+                return Ok(KASTIO_ERR_INVALID_ARG as jint);
+            };
+            // SAFETY: the session is live, owned by the Bridge; caps is a
+            // NUL-terminated string valid for the call.
+            let status = unsafe { kastio_source_reselect(bridge.session, caps.as_ptr()) };
+            Ok(status as jint)
+        })
+        .resolve::<ThrowRuntimeExAndDefault>()
 }
 
 /// Ends the session with `bye`.
