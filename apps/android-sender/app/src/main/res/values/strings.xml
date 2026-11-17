@@ -24,6 +24,20 @@
     <string name="pref_tile">Quick Settings tile</string>
     <string name="pref_tile_summary">Add Kastio to Quick Settings</string>
     <string name="pref_tile_unsupported">Edit Quick Settings and drag Kastio into place</string>
+    <string name="pref_unlock">Unlock</string>
+    <string name="pref_unlock_state">Status</string>
+    <plurals name="unlock_locked">
+        <item quantity="one">Free: each cast ends after %d minute</item>
+        <item quantity="other">Free: each cast ends after %d minutes</item>
+    </plurals>
+    <string name="unlock_unlocked">Unlocked: unlimited casting. Thank you!</string>
+    <string name="pref_unlock_buy">Unlock unlimited casting</string>
+    <string name="pref_unlock_buy_price">One-time purchase, %1$s</string>
+    <string name="pref_unlock_buy_loading">One-time purchase through Google Play</string>
+    <string name="pref_unlock_restore">Restore purchase</string>
+    <string name="pref_unlock_restore_summary">Already bought on this Google account</string>
+    <string name="unlock_restored">Purchase restored</string>
+    <string name="unlock_not_found">No purchase found on this Google account</string>
     <string name="pref_permissions">Permissions</string>
     <string name="pref_notifications">Notifications</string>
     <string name="pref_record_audio">Audio capture</string>

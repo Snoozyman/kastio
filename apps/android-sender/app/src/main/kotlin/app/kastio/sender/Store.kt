@@ -26,8 +26,8 @@ interface Store {
     /** Opens the store's purchase flow. */
     fun buy(activity: Activity)
 
-    /** Asks the store again which purchases this account owns. */
-    fun restore()
+    /** Asks the store again which purchases this account owns; [onResult] gets the unlock state, on any thread. */
+    fun restore(onResult: (Boolean) -> Unit)
 
     companion object {
         @Volatile private var instance: Store? = null

@@ -16,5 +16,5 @@ private object FossStore : Store {
 
     override fun buy(activity: Activity) = Unit
 
-    override fun restore() = Unit
+    override fun restore(onResult: (Boolean) -> Unit) = onResult(true)
 }

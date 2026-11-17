@@ -14,6 +14,7 @@ import android.provider.Settings
 import android.service.quicksettings.TileService
 import android.widget.ArrayAdapter
 import android.widget.EditText
+import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
@@ -24,6 +25,7 @@ import androidx.preference.Preference
 import androidx.preference.PreferenceFragmentCompat
 import kotlin.time.Duration.Companion.minutes
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 
 /**
@@ -71,6 +73,8 @@ class SettingsFragment : PreferenceFragmentCompat() {
         }
         find("perm_notifications").isVisible = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
 
+        bindUnlock()
+
         val device = find("device")
         device.setOnPreferenceClickListener { showPicker(); true }
         lifecycleScope.launch {
@@ -79,6 +83,36 @@ class SettingsFragment : PreferenceFragmentCompat() {
             }
         }
         if (savedInstanceState == null && arguments?.getBoolean(SettingsActivity.EXTRA_PICK) == true) showPicker()
+    }
+
+    /** The Unlock row: state, buy and restore. Hidden in builds that sell nothing. */
+    private fun bindUnlock() {
+        val store = Store.get(requireContext())
+        find("unlock").isVisible = store.sellsUnlock
+        if (!store.sellsUnlock) return
+        val minutes = SessionLimit.FREE_SESSION.inWholeMinutes.toInt()
+        val state = find("unlock_state")
+        val buy = find("unlock_buy")
+        val restore = find("unlock_restore")
+        buy.setOnPreferenceClickListener { store.buy(requireActivity()); true }
+        restore.setOnPreferenceClickListener {
+            store.restore { unlocked ->
+                activity?.runOnUiThread {
+                    val text = if (unlocked) R.string.unlock_restored else R.string.unlock_not_found
+                    context?.let { Toast.makeText(it, text, Toast.LENGTH_SHORT).show() }
+                }
+            }
+            true
+        }
+        lifecycleScope.launch {
+            store.unlocked.combine(store.price) { unlocked, price -> unlocked to price }.collect { (unlocked, price) ->
+                state.summary = if (unlocked) getString(R.string.unlock_unlocked) else resources.getQuantityString(R.plurals.unlock_locked, minutes, minutes)
+                buy.isVisible = !unlocked
+                restore.isVisible = !unlocked
+                buy.summary = price?.let { getString(R.string.pref_unlock_buy_price, it) }
+                    ?: getString(R.string.pref_unlock_buy_loading)
+            }
+        }
     }
 
     private fun label(device: Device): String {

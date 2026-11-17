@@ -58,6 +58,8 @@ dependencies {
     implementation(libs.androidx.preference)
     implementation(libs.androidx.datastore)
     implementation(libs.kotlinx.coroutines)
+    // Only the play flavour may reference the billing library.
+    "playImplementation"(libs.play.billing)
     testImplementation(libs.junit)
     testImplementation(libs.json)
 }

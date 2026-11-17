@@ -25,6 +25,22 @@
         app:summary="@string/pref_tile_summary"
         app:title="@string/pref_tile" />
 
+    <PreferenceCategory
+        app:key="unlock"
+        app:title="@string/pref_unlock">
+        <Preference
+            app:key="unlock_state"
+            app:selectable="false"
+            app:title="@string/pref_unlock_state" />
+        <Preference
+            app:key="unlock_buy"
+            app:title="@string/pref_unlock_buy" />
+        <Preference
+            app:key="unlock_restore"
+            app:summary="@string/pref_unlock_restore_summary"
+            app:title="@string/pref_unlock_restore" />
+    </PreferenceCategory>
+
     <PreferenceCategory app:title="@string/pref_permissions">
         <Preference
             app:key="perm_notifications"
