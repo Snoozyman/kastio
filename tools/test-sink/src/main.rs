@@ -6,12 +6,18 @@
 //! ```text
 //! kastio-test-sink --adb [--out cast.mp4]
 //! kastio-test-sink --launch '{"uri":"cast://...","token":"..."}' [--host H] [--out cast.mp4]
+//! kastio-test-sink --discoverable [--name NAME] [--out cast.mp4]
 //! ```
 //!
 //! `--adb` reads the launch parameters a debug build of the Android app logs,
 //! forwards the port over USB with `adb forward`, and dials 127.0.0.1.
+//!
+//! `--discoverable` shows the sink in the phone's device list (SSDP on UDP
+//! port 1900) and waits until the phone launches it.
 
 #![forbid(unsafe_code)]
+
+mod announce;
 
 use std::error::Error;
 use std::fs::File;
@@ -41,6 +47,8 @@ struct Args {
     launch: Option<String>,
     host: Option<String>,
     adb: bool,
+    discoverable: bool,
+    name: Option<String>,
     out: String,
 }
 
@@ -49,6 +57,8 @@ fn parse_args() -> Result<Args> {
         launch: None,
         host: None,
         adb: false,
+        discoverable: false,
+        name: None,
         out: "cast.mp4".into(),
     };
     let mut it = std::env::args().skip(1);
@@ -58,11 +68,15 @@ fn parse_args() -> Result<Args> {
             "--host" => args.host = Some(it.next().ok_or("--host needs a value")?),
             "--out" => args.out = it.next().ok_or("--out needs a path")?,
             "--adb" => args.adb = true,
+            "--discoverable" => args.discoverable = true,
+            "--name" => args.name = Some(it.next().ok_or("--name needs a value")?),
             other => return Err(format!("unknown argument {other}").into()),
         }
     }
-    if !args.adb && args.launch.is_none() {
-        return Err("use --adb or --launch '<json>'".into());
+    let modes =
+        usize::from(args.adb) + usize::from(args.discoverable) + usize::from(args.launch.is_some());
+    if modes != 1 {
+        return Err("use one of --adb, --discoverable or --launch '<json>'".into());
     }
     Ok(args)
 }
@@ -82,6 +96,28 @@ fn launch_from_adb() -> Result<String> {
         })
         .ok_or("no launch parameters in logcat; tap the tile on a debug build first")?;
     Ok(line)
+}
+
+/// Waits until a phone picks this sink from its device list.
+async fn launch_from_phone(name: Option<&str>) -> Result<String> {
+    let host = std::fs::read_to_string("/etc/hostname")
+        .ok()
+        .or_else(|| std::env::var("HOSTNAME").ok())
+        .or_else(|| std::env::var("COMPUTERNAME").ok())
+        .map(|h| h.trim().to_owned())
+        .filter(|h| !h.is_empty())
+        .unwrap_or_else(|| "desktop".into());
+    let mut identity = announce::Identity::for_host(&host);
+    if let Some(name) = name {
+        identity.name = name.to_owned();
+    }
+    let announcer = announce::Announcer::bind(identity.clone(), announce::SSDP_PORT).await?;
+    eprintln!(
+        "discoverable as \"{}\" (SSDP on UDP port {}); pick it on the phone",
+        identity.name,
+        announcer.ssdp_port()?
+    );
+    announcer.wait_for_launch().await
 }
 
 fn adb_forward(port: u16) -> Result {
@@ -228,9 +264,10 @@ impl Recorder {
 }
 
 async fn run(args: Args) -> Result {
-    let launch = match (&args.launch, args.adb) {
+    let launch = match (&args.launch, args.discoverable) {
         (Some(json), _) => json.clone(),
-        (None, _) => launch_from_adb()?,
+        (None, true) => launch_from_phone(args.name.as_deref()).await?,
+        (None, false) => launch_from_adb()?,
     };
     let params: Value = serde_json::from_str(&launch)?;
     let connect_uri = params["uri"].as_str().ok_or("launch parameters lack uri")?;

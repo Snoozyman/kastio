@@ -388,6 +388,7 @@ dependencies = [
  "kastio-proto",
  "kastio-transport",
  "serde_json",
+ "socket2",
  "tokio",
 ]
 
