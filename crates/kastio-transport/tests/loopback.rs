@@ -9,7 +9,7 @@ use std::time::Duration;
 use kastio_proto::congestion::BitrateLimits;
 use kastio_proto::control::{AudioCapability, VideoCapability};
 use kastio_proto::negotiate::Capabilities;
-use kastio_proto::session::{CloseReason, FEATURE_STATS, code};
+use kastio_proto::session::{CloseReason, FEATURE_STATS, ReceiverReport, code};
 use kastio_proto::{Config, Event, Flags, Role, SessionId, State, Token};
 use kastio_transport::{Events, Handle, connect, listen, random_nonce, uri};
 use tokio::time::timeout;
@@ -190,4 +190,25 @@ async fn wrong_path_should_be_rejected() {
         .unwrap();
     let url = format!("ws://127.0.0.1:{}/other", source.local_port());
     assert!(tokio_tungstenite::connect_async(url).await.is_err());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn receiver_report_should_reach_source() {
+    let mut p = streaming().await;
+    p.sink
+        .set_receiver_report(ReceiverReport {
+            buffer_ms: 45,
+            decode_ms: 3,
+            latency_ms: 123,
+        })
+        .unwrap();
+    let event = next_matching(
+        &mut p.source_events,
+        |e| matches!(e, Event::Stats(s) if s.latency_ms == 123),
+    )
+    .await;
+    let Event::Stats(stats) = event else {
+        unreachable!()
+    };
+    assert_eq!(stats.buffer_ms, 45);
 }

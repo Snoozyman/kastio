@@ -18,7 +18,7 @@ use std::net::{Ipv4Addr, SocketAddr};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use kastio_proto::control::Track;
-use kastio_proto::session::{CallError, SessionStats};
+use kastio_proto::session::{CallError, ReceiverReport, SessionStats};
 use kastio_proto::{Config, Event, Flags, MessageType, Nonce, Session, SessionId, Token};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{Notify, mpsc};
@@ -114,6 +114,19 @@ impl Handle {
     /// Returns [`HandleError`] if no peer is connected or the core refuses.
     pub fn ready(&self, select_id: u64) -> Result<(), HandleError> {
         self.with_session(|s| s.ready(select_id, now()))
+    }
+
+    /// Sink: decoder figures for the next `stats` report, sent every 200 ms
+    /// once both peers list the stats feature.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`HandleError::NotConnected`] before a peer connects.
+    pub fn set_receiver_report(&self, report: ReceiverReport) -> Result<(), HandleError> {
+        self.with_session(|s| {
+            s.set_receiver_report(report);
+            Ok(())
+        })
     }
 
     /// Ends the session with `bye`, or stops listening if no peer came.
