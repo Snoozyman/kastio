@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!--
+  Everything the app talks to is a device on the local network that only
+  speaks plain HTTP or ws://: UPnP descriptions, LG's SSAP on port 3000 and
+  Kastio sinks. Tokens are still checked by the Kastio protocol itself.
+-->
+<network-security-config xmlns:tools="http://schemas.android.com/tools">
+    <base-config
+        cleartextTrafficPermitted="true"
+        tools:ignore="InsecureBaseConfiguration" />
+</network-security-config>

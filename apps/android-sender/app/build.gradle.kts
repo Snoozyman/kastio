@@ -44,4 +44,5 @@ dependencies {
     implementation(libs.androidx.preference)
     implementation(libs.androidx.datastore)
     implementation(libs.kotlinx.coroutines)
+    testImplementation(libs.junit)
 }

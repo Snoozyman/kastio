@@ -113,7 +113,14 @@ fn android() -> Result {
         &[":kastio:testDebugUnitTest", ":kastio:assembleRelease"],
     )?;
     let app = root().join("apps/android-sender");
-    gradle(&app, &[":app:lintDebug", ":app:assembleDebug"])?;
+    gradle(
+        &app,
+        &[
+            ":app:testDebugUnitTest",
+            ":app:lintDebug",
+            ":app:assembleDebug",
+        ],
+    )?;
     println!(
         "AAR in {}",
         bindings.join("kastio/build/outputs/aar").display()
