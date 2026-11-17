@@ -11,23 +11,39 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.service.quicksettings.TileService
+import android.widget.ArrayAdapter
+import android.widget.EditText
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.core.content.edit
+import androidx.lifecycle.lifecycleScope
 import androidx.preference.Preference
 import androidx.preference.PreferenceFragmentCompat
+import kotlin.time.Duration.Companion.minutes
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 
-/** The one settings screen. */
+/**
+ * The one settings screen. Long-pressing the tile, or tapping it with no
+ * device chosen, opens it with the device list showing.
+ */
 class SettingsActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (savedInstanceState == null) {
+            val pick = intent?.action == TileService.ACTION_QS_TILE_PREFERENCES ||
+                intent?.getBooleanExtra(EXTRA_PICK, false) == true
             supportFragmentManager.beginTransaction()
-                .replace(android.R.id.content, SettingsFragment())
+                .replace(android.R.id.content, SettingsFragment().apply { arguments = Bundle().apply { putBoolean(EXTRA_PICK, pick) } })
                 .commit()
         }
+    }
+
+    companion object {
+        const val EXTRA_PICK = "app.kastio.sender.PICK"
     }
 }
 
@@ -54,6 +70,72 @@ class SettingsFragment : PreferenceFragmentCompat() {
             true
         }
         find("perm_notifications").isVisible = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+
+        val device = find("device")
+        device.setOnPreferenceClickListener { showPicker(); true }
+        lifecycleScope.launch {
+            Devices.saved(requireContext()).collect { saved ->
+                device.summary = saved?.let(::label) ?: getString(R.string.pref_device_none)
+            }
+        }
+        if (savedInstanceState == null && arguments?.getBoolean(SettingsActivity.EXTRA_PICK) == true) showPicker()
+    }
+
+    private fun label(device: Device): String {
+        val kind = getString(if (device.kind == DeviceKind.LG_TV) R.string.device_kind_tv else R.string.device_kind_sink)
+        return listOfNotNull(device.name, device.model ?: kind, device.host).joinToString(" · ")
+    }
+
+    /** Lists devices as they answer; searches for as long as the list is open. */
+    private fun showPicker() {
+        val context = requireContext()
+        val found = mutableListOf<Device>()
+        val adapter = ArrayAdapter<String>(context, android.R.layout.simple_list_item_1)
+        var search: Job? = null
+        lifecycleScope.launch {
+            val saved = Devices.load(context)
+            val builder = AlertDialog.Builder(context)
+                .setTitle(R.string.picker_searching)
+                .setAdapter(adapter) { _, which ->
+                    val picked = found[which]
+                    lifecycleScope.launch { Devices.save(context, picked) }
+                }
+                .setNegativeButton(android.R.string.cancel, null)
+            if (saved != null) {
+                builder.setNeutralButton(R.string.picker_forget) { _, _ -> lifecycleScope.launch { Devices.save(context, null) } }
+                builder.setPositiveButton(R.string.picker_rename) { _, _ -> showRename(saved) }
+            }
+            val dialog = builder.create()
+            dialog.setOnDismissListener { search?.cancel() }
+            dialog.show()
+            search = lifecycleScope.launch {
+                Discovery.scan(context, 1.minutes).collect { device ->
+                    if (found.none { it.id == device.id }) {
+                        found += device
+                        adapter.add(label(device))
+                        dialog.setTitle(R.string.picker_title)
+                    }
+                }
+                if (found.isEmpty()) dialog.setTitle(R.string.picker_none)
+            }
+        }
+    }
+
+    private fun showRename(device: Device) {
+        val context = requireContext()
+        val input = EditText(context).apply {
+            setText(device.name)
+            setSingleLine()
+            selectAll()
+        }
+        AlertDialog.Builder(context)
+            .setTitle(R.string.device_rename_title)
+            .setView(input)
+            .setPositiveButton(android.R.string.ok) { _, _ ->
+                lifecycleScope.launch { Devices.rename(context, input.text.toString()) }
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
     }
 
     override fun onResume() {

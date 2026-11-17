@@ -27,5 +27,16 @@
     <string name="pref_licences">Licences</string>
     <string name="pref_licences_summary">Kastio is free software under the GNU GPL v3 or later</string>
     <string name="licences_text">Kastio for Android is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version. It comes with ABSOLUTELY NO WARRANTY.\n\nThe Kastio protocol library is licensed under MIT OR Apache-2.0. AndroidX and Kotlin libraries are licensed under Apache-2.0.\n\nThe name Kastio and its icon are trademarks and are not covered by these licences.</string>
+    <string name="pref_device">Cast to</string>
+    <string name="pref_device_none">No device chosen. Tap to search</string>
+    <string name="picker_searching">Searching this Wi-Fi…</string>
+    <string name="picker_title">Cast to</string>
+    <string name="picker_none">No TVs found. Is the TV on and on this Wi-Fi?</string>
+    <string name="picker_forget">Forget</string>
+    <string name="picker_rename">Rename</string>
+    <string name="device_rename_title">Name for this device</string>
+    <string name="device_kind_tv">LG TV</string>
+    <string name="device_kind_sink">Kastio sink</string>
+    <string name="device_not_found">%1$s was not found on this Wi-Fi</string>
     <string name="cast_failed">Kastio could not start: %1$s</string>
 </resources>

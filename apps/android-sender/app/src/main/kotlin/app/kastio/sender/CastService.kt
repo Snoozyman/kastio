@@ -27,7 +27,11 @@ import app.kastio.binding.KastioSource
 import app.kastio.binding.Pairing
 import java.net.Inet4Address
 import org.json.JSONObject
+import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 
 enum class CastState { IDLE, WAITING, STREAMING }
@@ -38,6 +42,7 @@ enum class CastState { IDLE, WAITING, STREAMING }
  */
 class CastService : Service(), KastioSource.Listener {
     private val main = Handler(Looper.getMainLooper())
+    private val scope = MainScope()
     private var source: KastioSource? = null
     private var projection: MediaProjection? = null
     private var display: VirtualDisplay? = null
@@ -56,6 +61,7 @@ class CastService : Service(), KastioSource.Listener {
 
     override fun onDestroy() {
         finishCast()
+        scope.cancel()
         super.onDestroy()
     }
 
@@ -102,10 +108,12 @@ class CastService : Service(), KastioSource.Listener {
 
             val port = source.stats().boundPort
             val uri = Pairing.connectUri(wifiAddress() ?: "127.0.0.1", port, sessionId)
+            val launchParams = Pairing.launchParams(uri, token)
             if (BuildConfig.DEBUG) {
-                // Debug builds only: the desktop test sink reads this.
-                Log.i(TAG, "kastio-launch-params " + Pairing.launchParams(uri, token))
+                // Debug builds only: `kastio-test-sink --adb` reads this.
+                Log.i(TAG, "kastio-launch-params $launchParams")
             }
+            scope.launch { launchReceiver(launchParams) }
 
             if (BuildConfig.DEBUG) logStats()
             // The video encoder starts once select says what the TV accepted.
@@ -113,6 +121,30 @@ class CastService : Service(), KastioSource.Listener {
             state.value = CastState.WAITING
         } catch (e: Exception) {
             Log.e(TAG, "cast failed to start", e)
+            Toast.makeText(this, getString(R.string.cast_failed, e.message), Toast.LENGTH_LONG).show()
+            finishCast()
+        }
+    }
+
+    /**
+     * Finds the saved device at its current address and starts its receiver,
+     * which then dials this phone. Without a saved device the receiver is
+     * started by hand, as in development.
+     */
+    private suspend fun launchReceiver(launchParams: String) {
+        val saved = Devices.load(this) ?: return
+        try {
+            val device = Discovery.find(this, saved.id)
+                ?: throw Launcher.LaunchException(getString(R.string.device_not_found, saved.name))
+            if (device.host != saved.host || device.location != saved.location) {
+                // Keep the user's name for it; refresh where it lives.
+                Devices.save(this, device.copy(name = saved.name))
+            }
+            if (Launcher.launch(this, device, launchParams) == Launcher.Result.MANUAL) {
+                Log.i(TAG, "start the receiver on ${device.name} by hand")
+            }
+        } catch (e: java.io.IOException) {
+            Log.w(TAG, "launch failed", e)
             Toast.makeText(this, getString(R.string.cast_failed, e.message), Toast.LENGTH_LONG).show()
             finishCast()
         }
@@ -149,6 +181,7 @@ class CastService : Service(), KastioSource.Listener {
 
     private fun finishCast() {
         main.removeCallbacksAndMessages(null)
+        scope.coroutineContext.cancelChildren()
         source?.stop()
         audio?.stop()
         audio = null

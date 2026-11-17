@@ -20,6 +20,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.channelFlow
+import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.launch
 
@@ -72,6 +73,10 @@ object Discovery {
         }
     }.flowOn(Dispatchers.IO)
 
+    /** Looks for one device by id, so a saved device's current address is used. */
+    suspend fun find(context: Context, id: String, timeout: Duration = 4.seconds): Device? =
+        scan(context, timeout).firstOrNull { it.id == id }
+
     /** Reads the device's name and model; null if it does not answer properly. */
     private fun describe(network: Network?, reply: SsdpReply, host: String): Device? {
         val xml = try {
@@ -85,10 +90,7 @@ object Discovery {
     }
 
     private fun fetch(network: Network?, url: URL): String? {
-        val connection = (network?.openConnection(url) ?: url.openConnection()) as HttpURLConnection
-        connection.connectTimeout = HTTP_TIMEOUT_MS
-        connection.readTimeout = HTTP_TIMEOUT_MS
-        connection.instanceFollowRedirects = false
+        val connection = open(network, url)
         try {
             if (connection.responseCode != HttpURLConnection.HTTP_OK) return null
             return connection.inputStream.use { readLimited(it, Ssdp.MAX_DESCRIPTION_BYTES) }
@@ -109,8 +111,17 @@ object Discovery {
         return out.toString(Charsets.UTF_8.name())
     }
 
-    /** The Wi-Fi network, so searches do not leave over mobile data or a VPN. */
-    private fun wifiNetwork(context: Context): Network? {
+    /** An HTTP connection to a device on the local network. */
+    fun open(network: Network?, url: URL): HttpURLConnection {
+        val connection = (network?.openConnection(url) ?: url.openConnection()) as HttpURLConnection
+        connection.connectTimeout = HTTP_TIMEOUT_MS
+        connection.readTimeout = HTTP_TIMEOUT_MS
+        connection.instanceFollowRedirects = false
+        return connection
+    }
+
+    /** The Wi-Fi network, so traffic does not leave over mobile data or a VPN. */
+    fun wifiNetwork(context: Context): Network? {
         val cm = context.getSystemService(ConnectivityManager::class.java)
         return cm.allNetworks.firstOrNull { network ->
             cm.getNetworkCapabilities(network)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true

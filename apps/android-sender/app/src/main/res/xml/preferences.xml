@@ -2,6 +2,10 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <PreferenceScreen xmlns:app="http://schemas.android.com/apk/res-auto">
 
+    <Preference
+        app:key="device"
+        app:title="@string/pref_device" />
+
     <ListPreference
         app:defaultValue="auto"
         app:entries="@array/quality_labels"

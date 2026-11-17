@@ -11,6 +11,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 
 /** The Quick Settings tile: tap to start casting, tap again to stop. */
 class CastTileService : TileService() {
@@ -30,7 +31,13 @@ class CastTileService : TileService() {
             startService(Intent(this, CastService::class.java).setAction(CastService.ACTION_STOP))
             return
         }
-        val intent = Intent(this, CaptureActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val saved = runBlocking { Devices.load(this@CastTileService) }
+        val intent = if (saved == null) {
+            // Nothing to cast to yet: open the device list.
+            Intent(this, SettingsActivity::class.java).putExtra(SettingsActivity.EXTRA_PICK, true)
+        } else {
+            Intent(this, CaptureActivity::class.java)
+        }.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             startActivityAndCollapse(PendingIntent.getActivity(this, 0, intent, PendingIntent.FLAG_IMMUTABLE))
         } else {
