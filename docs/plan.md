@@ -45,6 +45,16 @@ Measured in the webOS phase on a webOS TV 22: the MSE pipeline holds about 0.85 
 - WebCodecs playback for webOS 24 and later stays after the MVP: there is no webOS 24 TV to test on.
 - The AAC decoder is Symphonia (MPL-2.0), used only by the native receiver under `apps/`.
 
+### Scope change: desktop receiver and sender (approved 2026-11-17)
+
+The user wants to cast from the phone to a desktop app, and later from the desktop to the TV. This is the first phase after the MVP gate; it does not delay the gate.
+
+- **Order:** a desktop receiver first (phone to desktop), then a desktop sender (desktop to TV). Both live under `apps/` (GPL-3.0-or-later) and use the same core and transport.
+- **Platforms:** Linux first, because it can be built and tested here. macOS next, once a Mac is available for building, signing and testing; Windows after that. The code keeps capture, decode and display behind small per-OS interfaces so later platforms need no rework.
+- **Decoding:** the FFmpeg libraries (LGPL builds, without GPL parts) for H.264 and AAC, for hardware decoding on every OS.
+- **Discovery:** the receiver announces itself over SSDP like `tools/test-sink --discoverable` and takes the launch parameters by HTTP POST, so the phone's device list finds it unchanged.
+- **Sender:** needs live screen and audio capture per OS (PipeWire and the desktop portal on Linux) and SSDP discovery plus SSAP launch in Rust, ported from the Android app.
+
 ### Android app
 
 The app has two surfaces and nothing else: a tile in the Quick Settings panel, where the built-in cast button lives, and one settings screen.
@@ -389,7 +399,7 @@ The Android app comes before the receiver because it can be tested alone: a smal
 
 With a second engineer, the Android and webOS phases can run in parallel after the protocol core, which brings the MVP to about week 8.
 
-**After the MVP**, in rough priority order: session resume, payload encryption, WebCodecs playback on newer TVs, QUIC, then Apple and desktop packages with a frozen ABI. An LG Content Store release comes whenever the audience needs to grow beyond sideloading.
+**After the MVP**, in rough priority order: the desktop receiver and then the desktop sender (see the scope change above), session resume, payload encryption, WebCodecs playback on newer TVs, QUIC, then Apple packages and a frozen ABI. An LG Content Store release comes whenever the audience needs to grow beyond sideloading.
 
 ## Testing and quality
 
