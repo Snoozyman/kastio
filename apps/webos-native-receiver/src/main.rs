@@ -101,7 +101,13 @@ fn run_session(
         let mut last_log = Instant::now();
         let mut delay = Duration::ZERO;
         let mut audio_age_ms = 0u64;
+        // Stall diagnostics, reset every log line: the longest NDL call (the
+        // socket is not read meanwhile) and the longest wait for an event.
+        let mut slowest_ndl = Duration::ZERO;
+        let mut longest_wait = Duration::ZERO;
+        let mut waiting_since = Instant::now();
         while let Some(event) = events.recv().await {
+            longest_wait = longest_wait.max(waiting_since.elapsed());
             match event {
                 Event::Select(select) => {
                     delay = Duration::from_millis(select.target_delay_ms);
@@ -131,7 +137,10 @@ fn run_session(
                     let config = header.flags.contains(Flags::CONFIG);
                     if header.track == video_track {
                         video_frames += 1;
-                        if let Err(e) = ndl.video(&payload, pts) {
+                        let started = Instant::now();
+                        let played = ndl.video(&payload, pts);
+                        slowest_ndl = slowest_ndl.max(started.elapsed());
+                        if let Err(e) = played {
                             errors += 1;
                             if errors < 20 {
                                 log!("video: {e}");
@@ -149,7 +158,10 @@ fn run_session(
                             }
                             match decoder.decode(&payload) {
                                 Ok(pcm) => {
-                                    if let Err(e) = ndl.audio(&to_s16le(pcm), pts) {
+                                    let started = Instant::now();
+                                    let played = ndl.audio(&to_s16le(pcm), pts);
+                                    slowest_ndl = slowest_ndl.max(started.elapsed());
+                                    if let Err(e) = played {
                                         errors += 1;
                                         if errors < 20 {
                                             log!("audio: {e}");
@@ -183,12 +195,17 @@ fn run_session(
                     last_log = Instant::now();
                     let s = handle.stats();
                     log!(
-                        "video {video_frames} audio {audio_frames} errors {errors} rtt {:?} audio_buf {audio:?} queued_ms {queued:?} age_ms {audio_age_ms} latency_ms {latency} video_render_buf {:?}",
+                        "video {video_frames} audio {audio_frames} errors {errors} rtt {:?} audio_buf {audio:?} queued_ms {queued:?} age_ms {audio_age_ms} latency_ms {latency} video_render_buf {:?} slowest_ndl_ms {} longest_wait_ms {}",
                         s.rtt,
-                        ndl.video_render_buffer()
+                        ndl.video_render_buffer(),
+                        slowest_ndl.as_millis(),
+                        longest_wait.as_millis()
                     );
+                    slowest_ndl = Duration::ZERO;
+                    longest_wait = Duration::ZERO;
                 }
             }
+            waiting_since = Instant::now();
         }
         Ok(())
     })
