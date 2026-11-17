@@ -19,6 +19,7 @@ interface PalmSystemLike {
 }
 
 const status = document.getElementById("status") as HTMLElement;
+const info = document.getElementById("info") as HTMLElement;
 const video = document.getElementById("video") as HTMLVideoElement;
 
 let session: CastSession | null = null;
@@ -90,6 +91,7 @@ function describe(event: Extract<SinkEvent, { type: "closed" }>): string {
 }
 
 function start(params: LaunchParams): void {
+  info.hidden = true;
   // webOS can deliver the same launch twice; one session per connect URI.
   if (params.uri === currentUri) return;
   currentUri = params.uri;
@@ -162,7 +164,8 @@ async function main(): Promise<void> {
   if (params) {
     start(params);
   } else {
-    show("Start casting from the Kastio tile on your phone.");
+    // Opened from the home screen: explain how to cast until Back is pressed.
+    info.hidden = false;
   }
 }
 

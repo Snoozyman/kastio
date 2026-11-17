@@ -13,11 +13,34 @@
     color: #e8eaed; font: 36px/1.4 sans-serif; text-align: center;
   }
   #status[hidden] { display: none; }
+  /* Shown when the app is opened without a cast; keep in step with apps/assets/info.svg. */
+  #info { position: fixed; inset: 0; background: #101418; color: #e8eaed; font-family: sans-serif; }
+  #info[hidden] { display: none; }
+  #info header { position: absolute; left: 240px; top: 250px; display: flex; align-items: center; }
+  #info header img { width: 238px; height: 238px; border-radius: 44px; margin-right: 62px; }
+  #info h1 { margin: 0; font-size: 110px; }
+  #info .tagline { margin: 8px 0 0; font-size: 44px; color: #9aa0a6; }
+  #info ol { position: absolute; left: 240px; top: 580px; margin: 0; padding-left: 60px; font-size: 48px; line-height: 90px; }
+  #info .close { position: absolute; left: 240px; top: 860px; margin: 0; font-size: 40px; color: #9aa0a6; }
 </style>
 </head>
 <body>
 <video id="video" playsinline></video>
 <p id="status">Starting…</p>
+<section id="info" hidden>
+  <header>
+    <img src="logo.png" alt="">
+    <div>
+      <h1>Kastio</h1>
+      <p class="tagline">Shows your Android phone's screen and sound on this TV.</p>
+    </div>
+  </header>
+  <ol>
+    <li>On your phone, open Quick Settings and tap the Kastio tile.</li>
+    <li>The first time, pick this TV and allow Kastio when the TV asks.</li>
+  </ol>
+  <p class="close">Press Back to close.</p>
+</section>
 <script src="main.js"></script>
 </body>
 </html>
