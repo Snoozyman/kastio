@@ -64,7 +64,7 @@ class SettingsFragment : PreferenceFragmentCompat() {
         find("licences").setOnPreferenceClickListener {
             AlertDialog.Builder(requireContext())
                 .setTitle(R.string.pref_licences)
-                .setMessage(R.string.licences_text)
+                .setMessage(getString(R.string.licences_text) + getString(R.string.licences_exception))
                 .setPositiveButton(android.R.string.ok, null)
                 .show()
             true

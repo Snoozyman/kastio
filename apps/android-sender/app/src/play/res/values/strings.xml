@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<resources>
+    <string name="licences_exception">\n\nAdditional permission under GNU GPL version 3 section 7: If you modify this Program, or any covered work, by linking or combining it with the Google Play Billing Library (com.android.billingclient:billing), or a modified version of that library, containing parts covered by the terms of the Android Software Development Kit License Agreement, the licensors of this Program grant you additional permission to convey the resulting work. Corresponding Source for a non-source form of such a combination shall not include the source code for the parts of the Google Play Billing Library used as well as that of the covered work.\n\nThe Google Play Billing Library is licensed under the Android Software Development Kit License Agreement.</string>
+</resources>

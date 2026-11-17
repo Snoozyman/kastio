@@ -40,5 +40,7 @@
     <string name="tv_prompt">Allow Kastio on %1$s with the TV remote</string>
     <string name="receiver_not_installed">The Kastio receiver is not installed on %1$s</string>
     <string name="device_not_found">%1$s was not found on this Wi-Fi</string>
+    <!-- The play flavour fills this with its GPL section 7 permission. -->
+    <string name="licences_exception" translatable="false"></string>
     <string name="cast_failed">Kastio could not start: %1$s</string>
 </resources>
