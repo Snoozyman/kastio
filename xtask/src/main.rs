@@ -116,20 +116,43 @@ fn android() -> Result {
     gradle(
         &app,
         &[
-            ":app:testDebugUnitTest",
-            ":app:lintDebug",
-            ":app:assembleDebug",
+            ":app:testPlayDebugUnitTest",
+            ":app:testFossDebugUnitTest",
+            ":app:lintPlayDebug",
+            ":app:lintFossDebug",
+            ":app:assemblePlayDebug",
+            ":app:assembleFossDebug",
         ],
     )?;
+    let foss_deps = gradle_output(
+        &app,
+        &[
+            ":app:dependencies",
+            "--configuration",
+            "fossReleaseRuntimeClasspath",
+        ],
+    )?;
+    if let Some(line) = billing_dependency(&foss_deps) {
+        return Err(format!("the foss build depends on Play Billing: {line}").into());
+    }
     println!(
         "AAR in {}",
         bindings.join("kastio/build/outputs/aar").display()
     );
     println!(
-        "debug APK in {}",
-        app.join("app/build/outputs/apk/debug").display()
+        "debug APKs in {}",
+        app.join("app/build/outputs/apk").display()
     );
     Ok(())
+}
+
+/// The first line of a Gradle dependency report that names the Play Billing
+/// library, which must never reach the `foss` flavour.
+fn billing_dependency(report: &str) -> Option<&str> {
+    report
+        .lines()
+        .find(|line| line.contains("com.android.billingclient"))
+        .map(str::trim)
 }
 
 /// Cargo also builds kastio-ffi's own cdylib as a dependency, and cargo-ndk
@@ -157,6 +180,29 @@ fn gradle(dir: &Path, tasks: &[&str]) -> Result {
         .args(["--no-daemon", "--console=plain"])
         .args(tasks)
         .current_dir(dir))
+}
+
+/// Runs the Gradle wrapper in `dir` and returns what it printed.
+fn gradle_output(dir: &Path, tasks: &[&str]) -> Result<String> {
+    let wrapper = if cfg!(windows) {
+        "gradlew.bat"
+    } else {
+        "gradlew"
+    };
+    let output = Command::new(dir.join(wrapper))
+        .args(["--no-daemon", "--console=plain", "-q"])
+        .args(tasks)
+        .current_dir(dir)
+        .output()?;
+    if !output.status.success() {
+        return Err(format!(
+            "gradle {} failed: {}",
+            tasks.join(" "),
+            String::from_utf8_lossy(&output.stderr)
+        )
+        .into());
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
 fn webos() -> Result {
@@ -514,5 +560,22 @@ mod tests {
     #[test]
     fn leb_should_reject_unterminated_value() {
         assert_eq!(read_leb_u32(&[0x80, 0x80], 0), None);
+    }
+
+    #[test]
+    fn billing_dependency_should_find_billing_line() {
+        let report = "+--- androidx.core:core-ktx:1.19.1\n|    +--- com.android.billingclient:billing:9.1.0\n";
+        assert_eq!(
+            billing_dependency(report),
+            Some("|    +--- com.android.billingclient:billing:9.1.0")
+        );
+    }
+
+    #[test]
+    fn billing_dependency_should_accept_report_without_billing() {
+        assert_eq!(
+            billing_dependency("+--- androidx.core:core-ktx:1.19.1\n"),
+            None
+        );
     }
 }

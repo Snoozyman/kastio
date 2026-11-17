@@ -19,6 +19,20 @@ android {
         buildConfig = true
     }
 
+    // play: Google Play build with the session limit and the billing library.
+    // foss: no billing library and no limit, for builds from source.
+    // Both keep the same application id; only one is installed at a time.
+    flavorDimensions += "store"
+    productFlavors {
+        create("play") {
+            dimension = "store"
+        }
+        create("foss") {
+            dimension = "store"
+            versionNameSuffix = "-foss"
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = true
