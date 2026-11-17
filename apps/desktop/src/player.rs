@@ -36,8 +36,8 @@ struct App {
     renderer: Option<Renderer>,
     /// The status badge is shown while casting unless hidden with I.
     badge: bool,
-    /// The window has taken the picture's shape.
-    shaped: bool,
+    /// The picture size the window last took the shape of.
+    shaped: Option<(u32, u32)>,
 }
 
 impl App {
@@ -47,8 +47,8 @@ impl App {
         }
     }
 
-    /// Gives the window the picture's shape once, at the start of the cast,
-    /// so there are no bars until the user resizes it.
+    /// Gives the window the picture's shape when the cast starts and when
+    /// the phone rotates, so there are no bars until the user resizes it.
     fn take_shape(&mut self, width: u32, height: u32) {
         let Some(window) = &self.window else {
             return;
@@ -61,7 +61,11 @@ impl App {
             .current_monitor()
             .map(|m| m.size())
             .unwrap_or(current);
-        let (w, h) = shape_to(current.width, width, height, screen.height * 9 / 10);
+        let (w, h) = shape_to(
+            (current.width, current.height),
+            (width, height),
+            (screen.width * 9 / 10, screen.height * 9 / 10),
+        );
         // `Some` means the size was applied at once (Wayland does this), and
         // no Resized event follows: tell the renderer here, or it keeps
         // drawing at the old size and the compositor stretches the picture.
@@ -210,8 +214,9 @@ impl App {
         };
         if let (Some(frame), Some(r)) = (frame, &mut self.renderer) {
             r.set_picture(&frame);
-            if !self.shaped {
-                self.shaped = true;
+            // Again after a mid-cast select changes the size (the phone rotated).
+            if self.shaped != Some((frame.width, frame.height)) {
+                self.shaped = Some((frame.width, frame.height));
                 self.take_shape(frame.width, frame.height);
             }
             self.redraw();
@@ -288,7 +293,7 @@ pub fn run() -> ExitCode {
         window: None,
         renderer: None,
         badge: true,
-        shaped: false,
+        shaped: None,
     };
     let result = event_loop.run_app(&mut app);
     // Ends the cast if the window went first; the receiver then says bye.
@@ -303,28 +308,21 @@ pub fn run() -> ExitCode {
     }
 }
 
-/// A window size with the picture's shape: the current width and a matching
-/// height, narrowed if that height would exceed `max_height`.
-fn shape_to(
-    window_width: u32,
-    picture_width: u32,
-    picture_height: u32,
-    max_height: u32,
-) -> (u32, u32) {
-    let (pw, ph) = (
-        u64::from(picture_width.max(1)),
-        u64::from(picture_height.max(1)),
-    );
-    let mut w = u64::from(window_width.max(1));
-    let mut h = w * ph / pw;
-    if h > u64::from(max_height) {
-        h = u64::from(max_height.max(1));
-        w = h * pw / ph;
-    }
-    (
-        u32::try_from(w).unwrap_or(u32::MAX),
-        u32::try_from(h).unwrap_or(u32::MAX),
-    )
+/// A window size with the picture's shape that keeps the window's longer
+/// side, so turning between portrait and landscape keeps its size, then
+/// shrinks it to fit within `max` (90% of the screen).
+fn shape_to(window: (u32, u32), picture: (u32, u32), max: (u32, u32)) -> (u32, u32) {
+    let (pw, ph) = (f64::from(picture.0.max(1)), f64::from(picture.1.max(1)));
+    let long = f64::from(window.0.max(window.1).max(1));
+    let (w, h) = if pw >= ph {
+        (long, long * ph / pw)
+    } else {
+        (long * pw / ph, long)
+    };
+    let fit = (f64::from(max.0.max(1)) / w)
+        .min(f64::from(max.1.max(1)) / h)
+        .min(1.0);
+    ((w * fit).round() as u32, (h * fit).round() as u32)
 }
 
 #[cfg(test)]
@@ -333,11 +331,28 @@ mod tests {
 
     #[test]
     fn shape_to_should_keep_width_for_wide_picture() {
-        assert_eq!(shape_to(1920, 1920, 848, 1300), (1920, 848));
+        assert_eq!(
+            shape_to((1920, 1080), (1920, 848), (2300, 1300)),
+            (1920, 848)
+        );
     }
 
     #[test]
     fn shape_to_should_narrow_tall_picture_to_fit_screen() {
-        assert_eq!(shape_to(1280, 480, 1072, 972), (435, 972));
+        assert_eq!(shape_to((1280, 720), (480, 1072), (2300, 972)), (435, 972));
+    }
+
+    #[test]
+    fn shape_to_should_keep_size_when_turning_back_to_landscape() {
+        // A tall 435 x 972 window becomes a wide one 972 across, not 435.
+        assert_eq!(shape_to((435, 972), (1920, 848), (2300, 1300)), (972, 429));
+    }
+
+    #[test]
+    fn shape_to_should_fit_wide_picture_to_screen_width() {
+        assert_eq!(
+            shape_to((3000, 1000), (1920, 848), (2304, 1296)),
+            (2304, 1018)
+        );
     }
 }

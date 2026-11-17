@@ -220,6 +220,7 @@ async fn cast(
             .map_err(|e| e.to_string())?;
     notify(Status::Casting);
     let mut video: Option<(u8, VideoDecoder)> = None;
+    let mut last_select = None;
     let mut audio_track = None;
     let mut audio_decoder: Option<AudioDecoder> = None;
     let mut output: Option<AudioOutput> = None;
@@ -238,7 +239,12 @@ async fn cast(
             event = events.recv() => match event {
                 Some(Event::Select(select)) => {
                     delay = Duration::from_millis(select.target_delay_ms);
-                    for track in &select.tracks {
+                    // A mid-cast select (the phone rotated) only changes some
+                    // tracks; the rest, usually the sound, carry on untouched.
+                    let unchanged = |t: &Track| {
+                        last_select.as_ref().is_some_and(|old: &kastio_proto::control::Select| old.tracks.contains(t))
+                    };
+                    for track in select.tracks.iter().filter(|t| !unchanged(t)) {
                         match track {
                             Track::Video(v) => {
                                 video = Some((v.id, VideoDecoder::new().map_err(|e| e.to_string())?));
@@ -253,6 +259,7 @@ async fn cast(
                         }
                     }
                     handle.ready(select.select_id).map_err(|e| e.to_string())?;
+                    last_select = Some(select);
                 }
                 Some(Event::Frame { header, payload, render_at }) if Some(header.track) == audio_track => {
                     if header.flags.contains(Flags::CONFIG) {
