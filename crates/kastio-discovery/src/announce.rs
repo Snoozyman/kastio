@@ -39,14 +39,27 @@ pub struct Identity {
     pub uuid: String,
     /// Shown in the phone's device list.
     pub name: String,
+    /// Shown under the name in the phone's device list.
+    pub model: String,
 }
 
 impl Identity {
-    /// The identity for a machine called `host`.
+    /// The test sink's identity on a machine called `host`.
     #[must_use]
     pub fn for_host(host: &str) -> Self {
-        let a = fnv1a64(0xcbf2_9ce4_8422_2325, host.as_bytes());
-        let b = fnv1a64(a ^ 0x6b61_7374_696f, host.as_bytes());
+        Self::new(
+            host,
+            format!("Kastio test sink on {host}"),
+            "kastio-test-sink".into(),
+        )
+    }
+
+    /// An identity whose uuid is derived from `seed`, so it stays the same
+    /// across runs; give each kind of sink on one machine its own seed.
+    #[must_use]
+    pub fn new(seed: &str, name: String, model: String) -> Self {
+        let a = fnv1a64(0xcbf2_9ce4_8422_2325, seed.as_bytes());
+        let b = fnv1a64(a ^ 0x6b61_7374_696f, seed.as_bytes());
         let hex = format!("{a:016x}{b:016x}");
         Self {
             uuid: format!(
@@ -57,7 +70,8 @@ impl Identity {
                 &hex[16..20],
                 &hex[20..32]
             ),
-            name: format!("Kastio test sink on {host}"),
+            name,
+            model,
         }
     }
 }
@@ -113,9 +127,10 @@ pub fn description(identity: &Identity) -> String {
          <device><deviceType>urn:kastio-app:device:cast-sink:1</deviceType>\
          <friendlyName>{name}</friendlyName>\
          <manufacturer>Kastio</manufacturer>\
-         <modelName>kastio-test-sink</modelName>\
+         <modelName>{model}</modelName>\
          <UDN>{uuid}</UDN></device></root>\n",
         name = xml_escape(&identity.name),
+        model = xml_escape(&identity.model),
         uuid = identity.uuid
     )
 }
@@ -401,6 +416,7 @@ mod tests {
         let id = Identity {
             uuid: "uuid:x".into(),
             name: "Tom & Ann".into(),
+            model: "m".into(),
         };
         assert!(description(&id).contains("<friendlyName>Tom &amp; Ann</friendlyName>"));
     }
@@ -480,5 +496,17 @@ mod tests {
         let received = tokio::time::timeout(Duration::from_secs(2), waiting).await???;
         assert_eq!(received, launch);
         Ok(())
+    }
+
+    #[test]
+    fn identity_new_should_differ_by_seed() {
+        let a = Identity::new("desktop:h", "h".into(), "Kastio".into());
+        assert_ne!(a.uuid, Identity::for_host("h").uuid);
+    }
+
+    #[test]
+    fn description_should_carry_model() {
+        let id = Identity::new("s", "n".into(), "Kastio desktop".into());
+        assert!(description(&id).contains("<modelName>Kastio desktop</modelName>"));
     }
 }
