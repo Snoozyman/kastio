@@ -17,14 +17,13 @@
 
 #![forbid(unsafe_code)]
 
-mod announce;
-
 use std::error::Error;
 use std::fs::File;
 use std::io::{BufWriter, Write};
 use std::process::{Command, ExitCode};
 use std::time::Duration;
 
+use kastio_discovery::announce;
 use kastio_media::Muxer;
 use kastio_media::aac::AudioConfig;
 use kastio_media::annexb::parameter_sets;
@@ -117,7 +116,7 @@ async fn launch_from_phone(name: Option<&str>) -> Result<String> {
         identity.name,
         announcer.ssdp_port()?
     );
-    announcer.wait_for_launch().await
+    Ok(announcer.wait_for_launch().await?)
 }
 
 fn adb_forward(port: u16) -> Result {

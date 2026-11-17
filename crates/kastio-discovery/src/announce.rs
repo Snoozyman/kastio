@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
-//! Makes the test sink discoverable, the way an LG TV is: it answers SSDP
+//! Makes a sink discoverable, the way an LG TV is: it answers SSDP
 //! searches for the Kastio sink service type, serves a UPnP-style description
 //! with its name, and accepts the launch parameters by HTTP POST to `launch`
 //! next to the description, where a TV would take an SSAP launch.
@@ -16,7 +16,7 @@ use socket2::{Domain, Protocol, Socket, Type};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream, UdpSocket};
 
-use crate::Result;
+use crate::{Error, Result};
 
 /// The service type this sink announces.
 pub const SEARCH_TARGET: &str = "urn:kastio-app:service:cast-sink:1";
@@ -151,23 +151,27 @@ fn parse_request(bytes: &[u8]) -> Result<Option<Request>> {
     let Some(head_end) = bytes.windows(4).position(|w| w == b"\r\n\r\n") else {
         return Ok(None);
     };
-    let head = std::str::from_utf8(&bytes[..head_end])?;
+    let head = std::str::from_utf8(&bytes[..head_end])
+        .map_err(|_| Error::BadRequest("request head is not UTF-8"))?;
     let mut lines = head.split("\r\n");
     let mut request_line = lines.next().unwrap_or_default().split(' ');
     let (Some(method), Some(path)) = (request_line.next(), request_line.next()) else {
-        return Err("malformed request line".into());
+        return Err(Error::BadRequest("malformed request line"));
     };
     let mut length = 0usize;
     for line in lines {
         if let Some((name, value)) = line.split_once(':')
             && name.trim().eq_ignore_ascii_case("content-length")
         {
-            length = value.trim().parse()?;
+            length = value
+                .trim()
+                .parse()
+                .map_err(|_| Error::BadRequest("bad Content-Length"))?;
         }
     }
     let body_start = head_end + 4;
     if length > MAX_REQUEST_BYTES {
-        return Err("request body too large".into());
+        return Err(Error::BadRequest("request body too large"));
     }
     if bytes.len() < body_start + length {
         return Ok(None);
@@ -187,11 +191,11 @@ async fn read_request(stream: &mut TcpStream) -> Result<Request> {
             return Ok(request);
         }
         if buffer.len() > MAX_REQUEST_BYTES {
-            return Err("request too large".into());
+            return Err(Error::BadRequest("request too large"));
         }
         let n = stream.read(&mut chunk).await?;
         if n == 0 {
-            return Err("connection closed mid-request".into());
+            return Err(Error::BadRequest("connection closed mid-request"));
         }
         buffer.extend_from_slice(&chunk[..n]);
     }
@@ -434,7 +438,8 @@ mod tests {
 
     /// Search, description and launch, end to end over loopback.
     #[tokio::test]
-    async fn announcer_should_return_posted_launch() -> Result {
+    async fn announcer_should_return_posted_launch()
+    -> std::result::Result<(), Box<dyn std::error::Error>> {
         let announcer = Announcer::bind(identity(), 0).await?;
         let ssdp_port = announcer.ssdp_port()?;
         let waiting =

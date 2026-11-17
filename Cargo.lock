@@ -335,6 +335,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "kastio-discovery"
+version = "0.0.0"
+dependencies = [
+ "kastio-proto",
+ "kastio-transport",
+ "serde_json",
+ "socket2",
+ "thiserror",
+ "tokio",
+]
+
+[[package]]
 name = "kastio-ffi"
 version = "0.0.0"
 dependencies = [
@@ -384,11 +396,11 @@ dependencies = [
 name = "kastio-test-sink"
 version = "0.0.0"
 dependencies = [
+ "kastio-discovery",
  "kastio-media",
  "kastio-proto",
  "kastio-transport",
  "serde_json",
- "socket2",
  "tokio",
 ]
 
