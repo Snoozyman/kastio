@@ -168,6 +168,7 @@ impl Meter {
             self.since = now;
         }
         let audio_buffer = output.map_or(Duration::ZERO, AudioOutput::queued);
+        let device = output.map_or(Duration::ZERO, AudioOutput::device_latency);
         let total = output.map_or(0, AudioOutput::underruns);
         self.underruns.push_back((now, total));
         while self
@@ -184,6 +185,7 @@ impl Meter {
             fps: self.fps,
             kbps: self.kbps,
             audio_buffer,
+            device,
             underruns: u32::try_from(total - first).unwrap_or(u32::MAX),
             silence: now.saturating_duration_since(self.last_media),
         }

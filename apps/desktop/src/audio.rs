@@ -254,6 +254,15 @@ impl AudioOutput {
             .total_underruns
     }
 
+    /// The output device's own delay, as it reports it (Bluetooth adds a lot).
+    #[must_use]
+    pub fn device_latency(&self) -> Duration {
+        self.queue
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .output_latency
+    }
+
     /// Audio queued ahead of the speaker, including the device's own delay.
     #[must_use]
     pub fn queued(&self) -> Duration {

@@ -10,13 +10,13 @@ use std::time::{Duration, Instant};
 /// The smallest playout buffer the receiver aims for (the spec's default).
 pub const MIN_TARGET_MS: u64 = 40;
 /// The largest it grows to on a jittery network.
-pub const MAX_TARGET_MS: u64 = 200;
+pub const MAX_TARGET_MS: u64 = 150;
 /// Growth after each underrun.
-const GROW_MS: u64 = 20;
+const GROW_MS: u64 = 10;
 /// Shrink step after a quiet period.
-const SHRINK_MS: u64 = 5;
+const SHRINK_MS: u64 = 10;
 /// How long the buffer must stay without underruns before it shrinks.
-const QUIET: Duration = Duration::from_secs(10);
+const QUIET: Duration = Duration::from_secs(3);
 /// The window over which the buffer's low point is measured.
 const WINDOW: Duration = Duration::from_secs(1);
 
@@ -209,7 +209,7 @@ mod tests {
         let mut b = Buffer::new(t);
         b.underrun(t);
         b.underrun(t);
-        assert_eq!(b.target_ms(), 80);
+        assert_eq!(b.target_ms(), 60);
     }
 
     #[test]
@@ -227,7 +227,7 @@ mod tests {
         let t = Instant::now();
         let mut b = Buffer::new(t);
         b.underrun(t);
-        b.observe(60, t + ms(10_000));
-        assert_eq!(b.target_ms(), 55);
+        b.observe(60, t + ms(3_000));
+        assert_eq!(b.target_ms(), 40);
     }
 }

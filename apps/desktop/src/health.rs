@@ -27,8 +27,10 @@ pub struct Health {
     pub fps: u32,
     /// Media received, in kilobits per second.
     pub kbps: u32,
-    /// Audio queued ahead of the device.
+    /// Audio queued ahead of the speaker, including the device's delay.
     pub audio_buffer: Duration,
+    /// The output device's own share of that (Bluetooth adds 100-200 ms).
+    pub device: Duration,
     /// Audio underruns in the last five seconds.
     pub underruns: u32,
     /// Time since the last media message.
@@ -85,10 +87,11 @@ impl Health {
             format!("NETWORK RTT {rtt}"),
             format!("{} FPS  {mbps:.1} MBIT/S", self.fps),
             format!(
-                "AUDIO {} MS  UNDERRUNS {}",
-                self.audio_buffer.as_millis(),
-                self.underruns
+                "AUDIO {} MS  DEVICE {} MS",
+                self.audio_buffer.saturating_sub(self.device).as_millis(),
+                self.device.as_millis()
             ),
+            format!("UNDERRUNS {}", self.underruns),
             "I: HIDE".to_owned(),
         ]
     }
@@ -105,6 +108,7 @@ mod tests {
             fps: 30,
             kbps: 8_000,
             audio_buffer: Duration::from_millis(60),
+            device: Duration::from_millis(20),
             underruns: 0,
             silence: Duration::from_millis(20),
         }
