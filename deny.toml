@@ -20,13 +20,15 @@ confidence-threshold = 0.9
 # Allowances above are kept for dependencies that later phases add.
 #
 # Exceptions apply only to the GPL apps under apps/: the native receiver and
-# its AAC decoder (Symphonia, MPL-2.0), and the desktop app and its FFmpeg
-# bindings (WTFPL). Nothing under crates/ or bindings/ may use them.
+# its AAC decoder (Symphonia, MPL-2.0), and the desktop app, its FFmpeg
+# bindings (WTFPL) and its Linux tray backend (ksni, Unlicense). Nothing under
+# crates/ or bindings/ may use them.
 exceptions = [
     { allow = ["GPL-3.0-or-later"], crate = "kastio-webos-native-receiver" },
     { allow = ["GPL-3.0-or-later"], crate = "kastio-desktop" },
     { allow = ["WTFPL"], crate = "ffmpeg-next" },
     { allow = ["WTFPL"], crate = "ffmpeg-sys-next" },
+    { allow = ["Unlicense"], crate = "ksni" },
     { allow = ["MPL-2.0"], crate = "symphonia-core" },
     { allow = ["MPL-2.0"], crate = "symphonia-codec-aac" },
     { allow = ["MPL-2.0"], crate = "symphonia-common" },

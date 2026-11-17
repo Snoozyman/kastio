@@ -20,6 +20,7 @@ mod player;
 mod receiver;
 mod render;
 mod sync;
+mod tray;
 mod video;
 
 use std::process::ExitCode;
