@@ -18,6 +18,7 @@ use std::net::{Ipv4Addr, SocketAddr};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use kastio_proto::control::Track;
+use kastio_proto::negotiate::Capabilities;
 use kastio_proto::session::{CallError, ReceiverReport, SessionStats};
 use kastio_proto::{Config, Event, Flags, MessageType, Nonce, Session, SessionId, Token};
 use tokio::net::{TcpListener, TcpStream};
@@ -127,6 +128,18 @@ impl Handle {
             s.set_receiver_report(report);
             Ok(())
         })
+    }
+
+    /// Source: renegotiates during the session with new capabilities, for
+    /// example a new screen shape after rotation; see
+    /// [`Session::reselect`](kastio_proto::Session::reselect).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`HandleError`] if no peer is connected, the session is not
+    /// streaming, or the sink supports nothing in `capabilities`.
+    pub fn reselect(&self, capabilities: Capabilities) -> Result<(), HandleError> {
+        self.with_session(|s| s.reselect(capabilities))
     }
 
     /// Ends the session with `bye`, or stops listening if no peer came.

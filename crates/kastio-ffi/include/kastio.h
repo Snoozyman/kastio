@@ -343,6 +343,20 @@ kastio_status kastio_sink_connect(const char *uri,
 kastio_status kastio_sink_ready(kastio_session *s, uint64_t select_id);
 
 /**
+ * Source: renegotiates during the session with new capabilities (same
+ * JSON as `kastio_config.capabilities_json`), for example a new screen shape
+ * after rotation. A new `select` reaches the sink and `on_select` fires on
+ * this side: set the encoder up for it, then send CONFIG and a KEY frame on
+ * the video track. The session stays streaming; audio flows on.
+ *
+ * # Safety
+ *
+ * `s` must be a live session; `capabilities_json` must be null or a
+ * NUL-terminated string.
+ */
+kastio_status kastio_source_reselect(kastio_session *s, const char *capabilities_json);
+
+/**
  * Source: copies one frame into the send queue.
  *
  * # Safety

@@ -317,6 +317,38 @@ pub unsafe extern "C" fn kastio_sink_ready(
     })
 }
 
+/// Source: renegotiates during the session with new capabilities (same
+/// JSON as `kastio_config.capabilities_json`), for example a new screen shape
+/// after rotation. A new `select` reaches the sink and `on_select` fires on
+/// this side: set the encoder up for it, then send CONFIG and a KEY frame on
+/// the video track. The session stays streaming; audio flows on.
+///
+/// # Safety
+///
+/// `s` must be a live session; `capabilities_json` must be null or a
+/// NUL-terminated string.
+// SAFETY: unique kastio_ prefix, see kastio_abi_version.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn kastio_source_reselect(
+    s: *mut kastio_session,
+    capabilities_json: *const c_char,
+) -> kastio_status {
+    guard(|| {
+        // SAFETY: the caller guarantees s is null or a live session.
+        let Some(session) = (unsafe { s.as_ref() }) else {
+            return fail(KASTIO_ERR_INVALID_ARG, "session is null");
+        };
+        let capabilities = match convert::capabilities(capabilities_json) {
+            Ok(c) => c,
+            Err(status) => return status,
+        };
+        match session.handle.reselect(capabilities) {
+            Ok(()) => KASTIO_OK,
+            Err(e) => fail(KASTIO_ERR_STATE, &e.to_string()),
+        }
+    })
+}
+
 /// Source: copies one frame into the send queue.
 ///
 /// # Safety

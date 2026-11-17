@@ -395,3 +395,28 @@ fn no_callback_should_fire_after_free() {
     std::thread::sleep(Duration::from_millis(200));
     assert_eq!(a.log.lock().unwrap().states.len(), before);
 }
+
+#[test]
+fn reselect_should_send_new_select_to_sink() {
+    let (a, b) = (Recorder::default(), Recorder::default());
+    let pair = streaming(&a, &b);
+    let caps = CString::new(
+        r#"{"video":[{"codec":"h264","profile":"high","maxWidth":1280,"maxHeight":720,"maxFps":30}],"audio":[]}"#,
+    )
+    .unwrap();
+    // SAFETY: source is a live session and caps a valid string.
+    let status = unsafe { kastio_source_reselect(pair.source, caps.as_ptr()) };
+    assert_eq!(status, KASTIO_OK, "{}", last_error());
+    b.wait_for("second select", |l| l.selects.len() == 2);
+    assert!(b.log.lock().unwrap().selects[1].contains(r#""width":1280"#));
+}
+
+#[test]
+fn reselect_should_refuse_bad_json() {
+    let (a, b) = (Recorder::default(), Recorder::default());
+    let pair = streaming(&a, &b);
+    let caps = CString::new("not json").unwrap();
+    // SAFETY: source is a live session and caps a valid string.
+    let status = unsafe { kastio_source_reselect(pair.source, caps.as_ptr()) };
+    assert_eq!(status, KASTIO_ERR_INVALID_ARG);
+}

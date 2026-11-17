@@ -212,3 +212,21 @@ async fn receiver_report_should_reach_source() {
     };
     assert_eq!(stats.buffer_ms, 45);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn reselect_should_reach_sink_as_new_select() {
+    let mut p = streaming().await;
+    let mut caps = config(Role::Source, &SessionId::from_bytes([0x42; 16]), [1; 32]).capabilities;
+    caps.video[0].max_width = 1280;
+    caps.video[0].max_height = 720;
+    p.source.reselect(caps).unwrap();
+    let event = next_matching(
+        &mut p.sink_events,
+        |e| matches!(e, Event::Select(s) if s.select_id == 2),
+    )
+    .await;
+    let Event::Select(select) = event else {
+        unreachable!()
+    };
+    p.sink.ready(select.select_id).unwrap();
+}

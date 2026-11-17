@@ -110,6 +110,23 @@ struct CapabilitiesJson {
     audio: Vec<AudioCapability>,
 }
 
+/// Parses a `capabilities_json` argument.
+pub(crate) fn capabilities(json: *const c_char) -> Result<Capabilities, kastio_status> {
+    // SAFETY: the API contract makes the string null or NUL-terminated.
+    let text = unsafe { c_str(json) }.ok_or_else(|| {
+        fail(
+            KASTIO_ERR_INVALID_ARG,
+            "capabilities_json must be UTF-8 text",
+        )
+    })?;
+    let caps: CapabilitiesJson = serde_json::from_str(&text)
+        .map_err(|e| fail(KASTIO_ERR_INVALID_ARG, &format!("capabilities_json: {e}")))?;
+    Ok(Capabilities {
+        video: caps.video,
+        audio: caps.audio,
+    })
+}
+
 /// Builds the core's config from the C config.
 pub(crate) fn session_config(c: &kastio_config, role: Role) -> Result<Config, kastio_status> {
     // SAFETY: the API contract makes these strings null or NUL-terminated.
@@ -121,15 +138,7 @@ pub(crate) fn session_config(c: &kastio_config, role: Role) -> Result<Config, ka
             "device_name is over 64 characters",
         ));
     }
-    // SAFETY: as above.
-    let caps_text = unsafe { c_str(c.capabilities_json) }.ok_or_else(|| {
-        fail(
-            KASTIO_ERR_INVALID_ARG,
-            "capabilities_json must be UTF-8 text",
-        )
-    })?;
-    let caps: CapabilitiesJson = serde_json::from_str(&caps_text)
-        .map_err(|e| fail(KASTIO_ERR_INVALID_ARG, &format!("capabilities_json: {e}")))?;
+    let capabilities = capabilities(c.capabilities_json)?;
     if c.token.is_null() {
         return Err(fail(KASTIO_ERR_AUTH, "token is null"));
     }
@@ -155,10 +164,7 @@ pub(crate) fn session_config(c: &kastio_config, role: Role) -> Result<Config, ka
         token: Token::from_bytes(token),
         session,
         nonce,
-        capabilities: Capabilities {
-            video: caps.video,
-            audio: caps.audio,
-        },
+        capabilities,
         features: vec![FEATURE_STATS.to_owned()],
         bitrate: BitrateLimits {
             start: or(c.start_bitrate, defaults.start),
