@@ -12,12 +12,16 @@ import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.service.quicksettings.TileService
+import android.view.View
 import android.widget.ArrayAdapter
 import android.widget.EditText
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import androidx.appcompat.widget.Toolbar
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.edit
 import androidx.lifecycle.lifecycleScope
@@ -35,11 +39,21 @@ import kotlinx.coroutines.launch
 class SettingsActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        setContentView(R.layout.activity_settings)
+        val toolbar = findViewById<Toolbar>(R.id.toolbar)
+        setSupportActionBar(toolbar)
+        val container = findViewById<View>(R.id.settings_container)
+        ViewCompat.setOnApplyWindowInsetsListener(findViewById(R.id.settings_root)) { _, insets ->
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+            toolbar.setPadding(bars.left, bars.top, bars.right, 0)
+            container.setPadding(bars.left, 0, bars.right, 0)
+            insets
+        }
         if (savedInstanceState == null) {
             val pick = intent?.action == TileService.ACTION_QS_TILE_PREFERENCES ||
                 intent?.getBooleanExtra(EXTRA_PICK, false) == true
             supportFragmentManager.beginTransaction()
-                .replace(android.R.id.content, SettingsFragment().apply { arguments = Bundle().apply { putBoolean(EXTRA_PICK, pick) } })
+                .replace(R.id.settings_container, SettingsFragment().apply { arguments = Bundle().apply { putBoolean(EXTRA_PICK, pick) } })
                 .commit()
         }
     }
@@ -174,6 +188,17 @@ class SettingsFragment : PreferenceFragmentCompat() {
             }
             .setNegativeButton(android.R.string.cancel, null)
             .show()
+    }
+
+    override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
+        super.onViewCreated(view, savedInstanceState)
+        // The last row can scroll clear of the navigation bar.
+        listView.clipToPadding = false
+        ViewCompat.setOnApplyWindowInsetsListener(listView) { list, insets ->
+            val bottom = insets.getInsets(WindowInsetsCompat.Type.systemBars()).bottom
+            list.setPadding(list.paddingLeft, list.paddingTop, list.paddingRight, bottom)
+            insets
+        }
     }
 
     override fun onResume() {

@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <resources>
-    <style name="Theme.Kastio" parent="Theme.AppCompat.DayNight">
+    <!-- No decor action bar: SettingsActivity has its own toolbar, laid out below the status bar. -->
+    <style name="Theme.Kastio" parent="Theme.AppCompat.DayNight.NoActionBar">
         <item name="colorPrimary">@color/kastio_teal</item>
         <item name="colorAccent">@color/kastio_teal</item>
     </style>
