@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- Placeholder: the Android app's cast symbol (ic_launcher), drawn larger for TV tiles; the Kastio icon is reserved (TRADEMARKS.md). -->
+<svg xmlns="http://www.w3.org/2000/svg" width="108" height="108" viewBox="0 0 108 108">
+  <rect width="108" height="108" fill="#1A9E8F"/>
+  <g transform="translate(18 18) scale(3)" fill="#FFFFFF">
+    <path d="M3,5h18v11h-6v-2h4V7H5v7h4v2H3z"/>
+    <path d="M12,10l4,4h-3v5h-2v-5H8z"/>
+  </g>
+</svg>

@@ -1,0 +1,18 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Renders the TV receivers' icons and info screen from the SVGs here.
+# Needs rsvg-convert (librsvg) and ImageMagick. Run after editing an SVG and
+# commit the outputs.
+set -eu
+here=$(cd "$(dirname "$0")" && pwd)
+apps="$here/.."
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+for dir in "$apps/webos-receiver/static" "$apps/webos-native-receiver/package"; do
+    rsvg-convert -w 80 -h 80 "$here/icon.svg" -o "$dir/icon.png"
+    rsvg-convert -w 130 -h 130 "$here/icon.svg" -o "$dir/largeIcon.png"
+done
+cp "$apps/webos-receiver/static/largeIcon.png" "$apps/webos-receiver/static/logo.png"
+# The native receiver shows this with SDL_LoadBMP; SDL scales it to the screen.
+rsvg-convert -w 960 -h 540 "$here/info.svg" -o "$tmp/info.png"
+magick "$tmp/info.png" -colors 256 -compress RLE BMP3:"$apps/webos-native-receiver/package/info.bmp"
