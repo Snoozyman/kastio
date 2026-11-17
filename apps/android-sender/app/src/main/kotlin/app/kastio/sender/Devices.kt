@@ -24,6 +24,12 @@ object Devices {
         }
     }
 
+    /** Remembers the TV's SSAP client key, if [id] is still the saved device. */
+    suspend fun saveSsapKey(context: Context, id: String, key: String) {
+        val device = load(context)?.takeIf { it.id == id } ?: return
+        save(context, device.copy(ssapKey = key))
+    }
+
     /** Keeps a name the user gave, when the same device is picked again. */
     suspend fun rename(context: Context, name: String) {
         val device = load(context) ?: return
@@ -37,6 +43,7 @@ object Devices {
         .put("model", device.model)
         .put("host", device.host)
         .put("location", device.location)
+        .put("ssapKey", device.ssapKey)
         .toString()
 
     fun decode(json: String?): Device? {
@@ -50,6 +57,7 @@ object Devices {
                 model = o.optString("model").takeIf { it.isNotEmpty() },
                 host = o.getString("host"),
                 location = o.getString("location"),
+                ssapKey = o.optString("ssapKey").takeIf { it.isNotEmpty() },
             )
         } catch (_: JSONException) {
             null

@@ -37,6 +37,8 @@
     <string name="device_rename_title">Name for this device</string>
     <string name="device_kind_tv">LG TV</string>
     <string name="device_kind_sink">Kastio sink</string>
+    <string name="tv_prompt">Allow Kastio on %1$s with the TV remote</string>
+    <string name="receiver_not_installed">The Kastio receiver is not installed on %1$s</string>
     <string name="device_not_found">%1$s was not found on this Wi-Fi</string>
     <string name="cast_failed">Kastio could not start: %1$s</string>
 </resources>

@@ -25,6 +25,8 @@ data class Device(
     val model: String?,
     val host: String,
     val location: String,
+    /** The key an LG TV handed out when the user allowed this phone over SSAP. */
+    val ssapKey: String? = null,
 )
 
 /** One SSDP search reply, before its description has been fetched. */

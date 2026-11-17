@@ -45,4 +45,5 @@ dependencies {
     implementation(libs.androidx.datastore)
     implementation(libs.kotlinx.coroutines)
     testImplementation(libs.junit)
+    testImplementation(libs.json)
 }

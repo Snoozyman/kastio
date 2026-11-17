@@ -27,7 +27,10 @@ import app.kastio.binding.KastioSource
 import app.kastio.binding.Pairing
 import java.net.Inet4Address
 import org.json.JSONObject
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -43,6 +46,7 @@ enum class CastState { IDLE, WAITING, STREAMING }
 class CastService : Service(), KastioSource.Listener {
     private val main = Handler(Looper.getMainLooper())
     private val scope = MainScope()
+    private var launched: Launcher.Launched? = null
     private var source: KastioSource? = null
     private var projection: MediaProjection? = null
     private var display: VirtualDisplay? = null
@@ -134,14 +138,17 @@ class CastService : Service(), KastioSource.Listener {
     private suspend fun launchReceiver(launchParams: String) {
         val saved = Devices.load(this) ?: return
         try {
-            val device = Discovery.find(this, saved.id)
+            val found = Discovery.find(this, saved.id)
                 ?: throw Launcher.LaunchException(getString(R.string.device_not_found, saved.name))
-            if (device.host != saved.host || device.location != saved.location) {
-                // Keep the user's name for it; refresh where it lives.
-                Devices.save(this, device.copy(name = saved.name))
+            val device = found.copy(name = saved.name, ssapKey = saved.ssapKey)
+            if (device != saved) {
+                // Keep the user's name and the TV's key; refresh where it lives.
+                Devices.save(this, device)
             }
-            if (Launcher.launch(this, device, launchParams) == Launcher.Result.MANUAL) {
-                Log.i(TAG, "start the receiver on ${device.name} by hand")
+            launched = Launcher.launch(this, device, launchParams) {
+                main.post {
+                    Toast.makeText(this, getString(R.string.tv_prompt, device.name), Toast.LENGTH_LONG).show()
+                }
             }
         } catch (e: java.io.IOException) {
             Log.w(TAG, "launch failed", e)
@@ -182,6 +189,14 @@ class CastService : Service(), KastioSource.Listener {
     private fun finishCast() {
         main.removeCallbacksAndMessages(null)
         scope.coroutineContext.cancelChildren()
+        launched?.let { done ->
+            val previous = done.previousApp
+            if (Ssap.isRestorable(previous) && previous != null) {
+                val context = applicationContext
+                afterCast.launch { Launcher.restore(context, done.device, previous) }
+            }
+        }
+        launched = null
         source?.stop()
         audio?.stop()
         audio = null
@@ -274,6 +289,9 @@ class CastService : Service(), KastioSource.Listener {
         const val ACTION_STOP = "app.kastio.sender.STOP"
         private const val EXTRA_RESULT_CODE = "result_code"
         private const val EXTRA_DATA = "data"
+
+        /** Outlives the service, so the TV can be switched back after the cast stops. */
+        private val afterCast = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
         /** What the tile shows. Written only on the main thread. */
         val state = MutableStateFlow(CastState.IDLE)

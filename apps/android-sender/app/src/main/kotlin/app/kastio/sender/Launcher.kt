@@ -2,36 +2,72 @@
 package app.kastio.sender
 
 import android.content.Context
+import android.util.Log
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.json.JSONException
+import org.json.JSONObject
 
 /** Starts the receiver on a discovered device and hands it the launch parameters. */
 object Launcher {
+    private const val TAG = "Kastio"
+
     class LaunchException(message: String) : IOException(message)
 
-    /** What a launch did. */
-    enum class Result {
-        /** The device took the launch parameters and will dial the phone. */
-        LAUNCHED,
+    /** What to undo when the cast ends: the TV app that was in front before. */
+    data class Launched(val device: Device, val previousApp: String?)
 
-        /** This kind of device cannot be launched yet; start its receiver by hand. */
-        MANUAL,
+    /**
+     * Launches the receiver. [onPrompt] runs (on an I/O thread) when an LG TV
+     * is asking the user to allow this phone.
+     */
+    suspend fun launch(context: Context, device: Device, launchParams: String, onPrompt: () -> Unit): Launched =
+        withContext(Dispatchers.IO) {
+            when (device.kind) {
+                DeviceKind.KASTIO_SINK -> {
+                    postLaunch(context, device, launchParams)
+                    Launched(device, previousApp = null)
+                }
+                DeviceKind.LG_TV -> launchOnTv(context, device, launchParams, onPrompt)
+            }
+        }
+
+    /** Switches an LG TV back to [appId], such as the HDMI input it showed before. Best effort. */
+    suspend fun restore(context: Context, device: Device, appId: String) = withContext(Dispatchers.IO) {
+        val key = device.ssapKey ?: return@withContext
+        try {
+            SsapClient.connect(Discovery.wifiNetwork(context), device.host).use { tv ->
+                tv.register(key) { /* a known key does not prompt */ }
+                tv.launch(appId)
+            }
+        } catch (e: IOException) {
+            Log.i(TAG, "could not switch ${device.name} back to $appId: ${e.message}")
+        }
     }
 
-    suspend fun launch(context: Context, device: Device, launchParams: String): Result = when (device.kind) {
-        DeviceKind.KASTIO_SINK -> {
-            postLaunch(context, device, launchParams)
-            Result.LAUNCHED
+    private suspend fun launchOnTv(context: Context, device: Device, launchParams: String, onPrompt: () -> Unit): Launched {
+        val params = try {
+            JSONObject(launchParams)
+        } catch (e: JSONException) {
+            throw LaunchException("bad launch parameters: ${e.message}")
         }
-        // SSAP launch on LG TVs is the next step of phase 5.
-        DeviceKind.LG_TV -> Result.MANUAL
+        SsapClient.connect(Discovery.wifiNetwork(context), device.host).use { tv ->
+            val key = tv.register(device.ssapKey, onPrompt)
+            if (key != device.ssapKey) Devices.saveSsapKey(context, device.id, key)
+            val receiver = tv.receiverId()
+                ?: throw LaunchException(context.getString(R.string.receiver_not_installed, device.name))
+            val previous = tv.foregroundApp()
+            tv.launch(receiver, params)
+            Log.i(TAG, "launched $receiver on ${device.name}; was showing $previous")
+            return Launched(device.copy(ssapKey = key), previous)
+        }
     }
 
     /** A Kastio sink takes the launch parameters by POST to `launch` beside its description. */
-    private suspend fun postLaunch(context: Context, device: Device, launchParams: String) = withContext(Dispatchers.IO) {
+    private fun postLaunch(context: Context, device: Device, launchParams: String) {
         val url = URL(URL(device.location), "launch")
         val connection = Discovery.open(Discovery.wifiNetwork(context), url)
         try {

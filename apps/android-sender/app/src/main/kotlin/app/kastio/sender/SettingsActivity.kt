@@ -98,7 +98,11 @@ class SettingsFragment : PreferenceFragmentCompat() {
                 .setTitle(R.string.picker_searching)
                 .setAdapter(adapter) { _, which ->
                     val picked = found[which]
-                    lifecycleScope.launch { Devices.save(context, picked) }
+                    // A TV picked again keeps the key it handed out before.
+                    lifecycleScope.launch {
+                        val key = Devices.load(context)?.takeIf { it.id == picked.id }?.ssapKey
+                        Devices.save(context, picked.copy(ssapKey = key))
+                    }
                 }
                 .setNegativeButton(android.R.string.cancel, null)
             if (saved != null) {
