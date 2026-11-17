@@ -61,6 +61,16 @@ object DebugOverrides {
         location = "http://$host/",
     )
 
+    /** A Kastio sink entered by its description URL, e.g. a test sink seen from an emulator. */
+    fun manualSink(location: String): Device = Device(
+        id = MANUAL_PREFIX + location,
+        kind = DeviceKind.KASTIO_SINK,
+        name = "Sink at $location",
+        model = null,
+        host = java.net.URI(location).host ?: location,
+        location = location,
+    )
+
     /** Debug builds fall back to a manual device's saved address when discovery finds nothing. */
     fun fallback(saved: Device): Device? =
         saved.takeIf { BuildConfig.DEBUG && it.id.startsWith(MANUAL_PREFIX) }
