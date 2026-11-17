@@ -311,6 +311,7 @@ impl Announcer {
                     };
                     let location = format!("http://{}{DESCRIPTION_PATH}", SocketAddr::new(local, http_port));
                     self.ssdp.send_to(search_reply(&location, &self.identity).as_bytes(), peer).await?;
+                    eprintln!("announce: answered a search from {peer} with {location}");
                 }
                 accepted = self.http.accept() => {
                     let (stream, peer) = accepted?;
