@@ -173,6 +173,9 @@ pub enum CallError {
     /// The message would exceed 4 MiB.
     #[error("frame too large")]
     TooLarge,
+    /// No configuration both sides support.
+    #[error("no common configuration: {0}")]
+    NoConfig(String),
 }
 
 /// Numbers for [`Session::stats`].
@@ -440,7 +443,9 @@ impl Session {
     /// Returns [`CallError`] unless this is a sink in Negotiating with that
     /// `select` pending.
     pub fn ready(&mut self, select_id: u64, now: Duration) -> Result<(), CallError> {
-        if self.config.role != Role::Sink || self.state != State::Negotiating {
+        if self.config.role != Role::Sink
+            || !matches!(self.state, State::Negotiating | State::Streaming)
+        {
             return Err(CallError::State(self.state));
         }
         match &self.select {
@@ -448,7 +453,45 @@ impl Session {
             _ => return Err(CallError::StaleSelect(select_id)),
         }
         self.send_control(&Control::Ready(Ready { select_id }));
-        self.enter(State::Streaming, now);
+        // After a mid-session select the session never left Streaming.
+        if self.state == State::Negotiating {
+            self.enter(State::Streaming, now);
+        }
+        Ok(())
+    }
+
+    /// Source: renegotiates during the session with new capabilities, for
+    /// example a new screen shape after rotation (spec: "Session
+    /// lifecycle"). Sends a new `select` and stays in Streaming without
+    /// waiting for `ready`; tracks whose configuration changed start over
+    /// with CONFIG then KEY, the others carry on. Emits [`Event::Select`] so
+    /// the encoders can be set up for it.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CallError`] unless this is a streaming source and the new
+    /// capabilities have a configuration in common with the sink's; the
+    /// current `select` then stays in force.
+    pub fn reselect(&mut self, capabilities: Capabilities) -> Result<(), CallError> {
+        if self.config.role != Role::Source || self.state != State::Streaming {
+            return Err(CallError::State(self.state));
+        }
+        let (Some(peer), Some(old)) = (&self.peer, self.select.clone()) else {
+            return Err(CallError::State(self.state));
+        };
+        let params = SelectParams {
+            select_id: old.select_id + 1,
+            video_bitrate: self.congestion.bitrate(),
+            audio_bitrate: self.config.audio_bitrate,
+            target_delay_ms: self.config.target_delay_ms,
+        };
+        let select = negotiate::choose(&capabilities, &peer.video, &peer.audio, params)
+            .map_err(|e| CallError::NoConfig(e.to_string()))?;
+        self.config.capabilities = capabilities;
+        self.apply_reselect(&old, &select);
+        self.send_control(&Control::Select(select.clone()));
+        self.events.push_back(Event::Select(select.clone()));
+        self.select = Some(select);
         Ok(())
     }
 
@@ -563,7 +606,9 @@ impl Session {
             (State::Negotiating | State::Streaming, Control::Pong(pong)) => {
                 self.on_pong(pong, now);
             }
-            (State::Negotiating, Control::Select(select)) if self.config.role == Role::Sink => {
+            (State::Negotiating | State::Streaming, Control::Select(select))
+                if self.config.role == Role::Sink =>
+            {
                 self.on_select(select);
             }
             (State::Negotiating, Control::Ready(ready)) if self.config.role == Role::Source => {
@@ -665,12 +710,39 @@ impl Session {
     }
 
     fn on_select(&mut self, select: Select) {
-        if self.select.is_some() {
-            return self.fail(code::PROTOCOL, "mid-session select is not supported");
+        match self.select.clone() {
+            None => self.apply_select(&select),
+            // Mid-session: the source does not wait for ready, so neither do we.
+            Some(old) if self.state == State::Streaming && select.select_id > old.select_id => {
+                self.apply_reselect(&old, &select);
+            }
+            Some(_) => return self.fail(code::PROTOCOL, "select out of order"),
         }
-        self.apply_select(&select);
         self.select = Some(select.clone());
         self.events.push_back(Event::Select(select));
+    }
+
+    /// A mid-session select: a track whose configuration changed waits for
+    /// CONFIG and KEY again; its `seq` and counters carry on. Tracks that are
+    /// gone are forgotten, unchanged ones are left alone.
+    fn apply_reselect(&mut self, old: &Select, new: &Select) {
+        for track in &old.tracks {
+            if !new.tracks.iter().any(|t| t.id() == track.id()) {
+                self.tracks[usize::from(track.id())] = TrackState::default();
+            }
+        }
+        for track in &new.tracks {
+            if old.tracks.contains(track) {
+                continue;
+            }
+            let state = &mut self.tracks[usize::from(track.id())];
+            state.kind = Some(match track {
+                Track::Video(_) => MessageType::Video,
+                Track::Audio(_) => MessageType::Audio,
+            });
+            state.configured = false;
+            state.awaiting_key = matches!(track, Track::Video(_));
+        }
     }
 
     fn apply_select(&mut self, select: &Select) {
@@ -1619,6 +1691,133 @@ mod tests {
 
     mod congestion {
         use super::*;
+
+        /// Capabilities for a new screen shape, as after rotation.
+        fn shape(width: u32, height: u32) -> Capabilities {
+            let mut caps = config(Role::Source).capabilities;
+            caps.video[0].max_width = width;
+            caps.video[0].max_height = height;
+            caps
+        }
+
+        fn video_size(select: Option<&Select>) -> Option<(u32, u32)> {
+            select?.tracks.iter().find_map(|t| match t {
+                Track::Video(v) => Some((v.width, v.height)),
+                Track::Audio(_) => None,
+            })
+        }
+
+        fn reselected() -> Pair {
+            let mut p = Pair::new();
+            p.stream();
+            p.send(negotiate::VIDEO_TRACK, Flags::CONFIG, b"cfg")
+                .unwrap();
+            p.send(negotiate::VIDEO_TRACK, Flags::KEY, b"k1").unwrap();
+            p.pump();
+            p.source.reselect(shape(1280, 720)).unwrap();
+            p.pump();
+            p
+        }
+
+        #[test]
+        fn reselect_should_reach_sink_with_new_size() {
+            let p = reselected();
+            assert_eq!(video_size(p.sink.selected()), Some((1280, 720)));
+        }
+
+        #[test]
+        fn reselect_should_increase_select_id() {
+            let p = reselected();
+            assert_eq!(p.sink.selected().map(|s| s.select_id), Some(2));
+        }
+
+        #[test]
+        fn reselect_should_keep_both_sides_streaming() {
+            let p = reselected();
+            assert_eq!(
+                (p.source.state(), p.sink.state()),
+                (State::Streaming, State::Streaming)
+            );
+        }
+
+        #[test]
+        fn reselect_should_tell_source_app_to_set_up_encoder() {
+            let p = reselected();
+            let selects = p
+                .source_events
+                .iter()
+                .filter(|e| matches!(e, Event::Select(_)))
+                .count();
+            assert_eq!(selects, 2);
+        }
+
+        #[test]
+        fn reselect_should_require_video_config_again() {
+            let mut p = reselected();
+            assert_eq!(
+                p.send(negotiate::VIDEO_TRACK, Flags::KEY, b"old encoder"),
+                Err(CallError::ConfigFirst(negotiate::VIDEO_TRACK))
+            );
+        }
+
+        #[test]
+        fn reselect_should_let_audio_flow_on() {
+            let mut p = reselected();
+            p.send(negotiate::AUDIO_TRACK, Flags::NONE, b"a").unwrap();
+            p.pump();
+            assert!(p.sink_frames().iter().any(|(_, data)| data == b"a"));
+        }
+
+        #[test]
+        fn reselect_should_deliver_new_config_and_key() {
+            let mut p = reselected();
+            p.send(negotiate::VIDEO_TRACK, Flags::CONFIG, b"cfg2")
+                .unwrap();
+            p.send(negotiate::VIDEO_TRACK, Flags::KEY, b"k2").unwrap();
+            p.pump();
+            let frames: Vec<Vec<u8>> = p.sink_frames().into_iter().map(|(_, d)| d).collect();
+            assert!(frames.ends_with(&[b"cfg2".to_vec(), b"k2".to_vec()]));
+        }
+
+        #[test]
+        fn reselect_should_continue_video_seq() {
+            let mut p = reselected();
+            p.send(negotiate::VIDEO_TRACK, Flags::CONFIG, b"cfg2")
+                .unwrap();
+            p.pump();
+            assert_eq!(p.sink_frames().last().map(|(seq, _)| *seq), Some(2));
+        }
+
+        #[test]
+        fn sink_ready_after_reselect_should_keep_streaming() {
+            let mut p = reselected();
+            p.sink.ready(2, p.now).unwrap();
+            p.pump();
+            assert_eq!(
+                (p.source.state(), p.sink.state()),
+                (State::Streaming, State::Streaming)
+            );
+        }
+
+        #[test]
+        fn reselect_before_streaming_should_be_refused() {
+            let mut p = Pair::new();
+            p.pump();
+            assert_eq!(
+                p.source.reselect(shape(1280, 720)),
+                Err(CallError::State(State::Negotiating))
+            );
+        }
+
+        #[test]
+        fn reselect_without_common_config_should_keep_old_select() {
+            let mut p = Pair::new();
+            p.stream();
+            let mut caps = shape(1280, 720);
+            caps.video[0].codec = "vp9".into();
+            assert!(p.source.reselect(caps).is_err());
+            assert_eq!(p.source.selected().map(|s| s.select_id), Some(1));
+        }
 
         fn streaming_with_backlog(age: Duration) -> Pair {
             let mut p = Pair::new();

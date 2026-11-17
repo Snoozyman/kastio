@@ -26,14 +26,14 @@ The first implementation builds only the subset below. Everything else in this s
 | Audio | AAC-LC, 48 kHz stereo, 128 kbit/s | Opus |
 | Control | `hello`, `auth`, `select`, `ready`, `ping`, `pong`, `stats`, `keyframe`, `error`, `bye` | `limit`, `pause`, `resume` |
 | Congestion | The first three rows of the send-queue table: raise, cut, drop and re-key | Frame rate and resolution step-down |
-| Session | One `select` per session | Mid-session `select`, session resume |
+| Session | `select` at the start, and mid-session `select` when the source's screen changes shape (approved 2026-11-17) | Session resume |
 | Flags | KEY, CONFIG | DISCARDABLE |
 
 Recommended decisions for the MVP:
 
 - **Plain WebSocket is accepted on the local network.** Token authentication still applies. Payload encryption is the first security item after the MVP.
 - **The source captures into a fixed 1920x1080 landscape frame.** A phone held in portrait appears pillarboxed. This avoids renegotiating resolution on every rotation.
-  - **Exception for desktop sinks (approved 2026-11-17).** A sink shown in a resizable window may receive the source's own screen shape instead: the source advertises its screen, in the orientation it has when the cast starts, scaled to fit the sink's maximum, as its `maxWidth` and `maxHeight`, and `select` picks that size as usual. Nothing on the wire changes. Rotating during the cast letterboxes or pillarboxes within that shape until the next cast, since mid-session `select` is deferred. TVs keep the fixed frame.
+  - **Exception for desktop sinks (approved 2026-11-17).** A sink shown in a resizable window may receive the source's own screen shape instead: the source advertises its screen, in the orientation it has when the cast starts, scaled to fit the sink's maximum, as its `maxWidth` and `maxHeight`, and `select` picks that size as usual. Nothing on the wire changes. When the source's screen rotates during the cast, it sends a mid-session `select` with the new shape. TVs keep the fixed frame.
 - **Starting bitrate is 6 Mbit/s**, with a floor of 1 Mbit/s and a ceiling of 12 Mbit/s.
 - **A dropped connection ends the session.** The user taps the tile again.
 
@@ -101,6 +101,8 @@ A session goes from connection to first frame in five steps, with a target of un
 5. **Stream.** The source sends a config message and a keyframe for each track, then frames as they are encoded.
 
 During a session either side may send control messages at any time. The source may send a new `select` to change resolution or codec; the next video message is then a config followed by a keyframe.
+
+A mid-session `select` keeps the session in Streaming: the source does not wait for `ready`, so media that did not change (usually audio) flows on without a gap. Control and media share one ordered carrier, so the sink always sees the `select` before the media it describes. Only tracks whose configuration changed start over, with a CONFIG then a KEY; their `seq` and counters carry on, and unchanged tracks continue as before. The sink answers `ready` with the new `selectId` once its decoders are set up, and the source accepts it without changing state. A `select` whose `selectId` does not increase is error 1003.
 
 A session ends with `bye` from either side, followed by closing the carrier. A carrier that closes without `bye` is treated as a drop and may be resumed.
 
