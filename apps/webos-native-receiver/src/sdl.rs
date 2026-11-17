@@ -104,6 +104,68 @@ impl Sdl {
         Ok(())
     }
 
+    /// Shows a BMP image scaled to the whole window. It stays on screen
+    /// until the window is drawn again.
+    ///
+    /// # Errors
+    ///
+    /// Returns a message if the file cannot be loaded or drawn.
+    pub fn show_bmp(&self, path: &std::path::Path) -> Result<(), String> {
+        if self.renderer.is_null() {
+            return Err("no renderer".into());
+        }
+        let file =
+            CString::new(path.to_str().ok_or("path is not UTF-8")?).map_err(|e| e.to_string())?;
+        type RwFromFile = unsafe extern "C" fn(*const c_char, *const c_char) -> *mut c_void;
+        type LoadBmpRw = unsafe extern "C" fn(*mut c_void, c_int) -> *mut c_void;
+        type CreateTexture = unsafe extern "C" fn(*mut c_void, *mut c_void) -> *mut c_void;
+        type FreeFn = unsafe extern "C" fn(*mut c_void);
+        type RenderCopy =
+            unsafe extern "C" fn(*mut c_void, *mut c_void, *const c_void, *const c_void) -> c_int;
+        type RenderFn = unsafe extern "C" fn(*mut c_void) -> c_int;
+        self.hint("SDL_RENDER_SCALE_QUALITY", "linear")?;
+        // SAFETY: SDL_RWFromFile(const char*, const char*); both strings live
+        // for the call.
+        let rw =
+            unsafe { self.sym::<RwFromFile>(b"SDL_RWFromFile\0")?(file.as_ptr(), c"rb".as_ptr()) };
+        if rw.is_null() {
+            return Err(self.error("SDL_RWFromFile"));
+        }
+        // SAFETY: SDL_LoadBMP_RW(SDL_RWops*, int freesrc); with freesrc = 1
+        // SDL closes the stream whether or not loading succeeds.
+        let surface = unsafe { self.sym::<LoadBmpRw>(b"SDL_LoadBMP_RW\0")?(rw, 1) };
+        if surface.is_null() {
+            return Err(self.error("SDL_LoadBMP_RW"));
+        }
+        // SAFETY: the renderer and surface are live; the texture keeps its own
+        // copy of the pixels, so the surface is freed straight after.
+        let texture = unsafe {
+            let texture = self.sym::<CreateTexture>(b"SDL_CreateTextureFromSurface\0")?(
+                self.renderer,
+                surface,
+            );
+            self.sym::<FreeFn>(b"SDL_FreeSurface\0")?(surface);
+            texture
+        };
+        if texture.is_null() {
+            return Err(self.error("SDL_CreateTextureFromSurface"));
+        }
+        // SAFETY: renderer calls with the live renderer and texture; null
+        // rectangles copy the whole texture onto the whole window.
+        unsafe {
+            self.sym::<RenderFn>(b"SDL_RenderClear\0")?(self.renderer);
+            self.sym::<RenderCopy>(b"SDL_RenderCopy\0")?(
+                self.renderer,
+                texture,
+                std::ptr::null(),
+                std::ptr::null(),
+            );
+            self.sym::<RenderFn>(b"SDL_RenderPresent\0")?(self.renderer);
+            self.sym::<FreeFn>(b"SDL_DestroyTexture\0")?(texture);
+        }
+        Ok(())
+    }
+
     /// Handles pending events; returns Exit for Back, Escape or quit.
     pub fn poll(&self) -> Option<Input> {
         let Ok(poll) = self.sym::<unsafe extern "C" fn(*mut c_void) -> c_int>(b"SDL_PollEvent\0")

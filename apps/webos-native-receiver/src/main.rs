@@ -211,6 +211,24 @@ fn run_session(
     })
 }
 
+/// Opened from the home screen instead of by a phone: explain how to cast,
+/// until the user presses Back.
+fn show_info(window: &Sdl) {
+    // The binary is <app>/bin/kastio-receiver; the image sits in <app>.
+    let image = std::env::current_exe()
+        .ok()
+        .and_then(|exe| Some(exe.parent()?.parent()?.join("info.bmp")));
+    match image.as_deref().map(|path| window.show_bmp(path)) {
+        Some(Ok(())) => {}
+        Some(Err(e)) => log!("info screen: {e}"),
+        None => log!("info screen: no app directory"),
+    }
+    while window.poll() != Some(Input::Exit) {
+        thread::sleep(Duration::from_millis(50));
+    }
+    log!("info screen closed");
+}
+
 fn main() -> ExitCode {
     let argv1 = std::env::args().nth(1);
     log!("start, argv[1] present: {}", argv1.is_some());
@@ -223,8 +241,8 @@ fn main() -> ExitCode {
         }
     };
     let Some(params) = launch::parse(argv1.as_deref()) else {
-        log!("no cast in launch parameters; closing");
-        thread::sleep(Duration::from_secs(3));
+        log!("opened without a cast; showing how to cast");
+        show_info(&window);
         return ExitCode::SUCCESS;
     };
     let (tx, rx) = mpsc::channel();
