@@ -6,7 +6,7 @@ Instructions for AI coding agents working in this repository. `CLAUDE.md` import
 
 Kastio is an Android-to-LG-TV screen and audio casting system.
 
-- **Android sender**: a Quick Settings tile plus one settings screen. Captures screen and audio, encodes H.264 and AAC-LC.
+- **Android sender**: a Quick Settings tile, a home-screen widget and one settings screen. Captures screen and audio, encodes H.264 and AAC-LC.
 - **webOS receiver**: a single full-screen web app for webOS TV 22 and later (Chromium 87).
 - **Shared Rust core**: one implementation of the transport protocol, used natively on Android (through a C ABI and JNI) and as WebAssembly on the TV.
 
@@ -113,7 +113,7 @@ Dependencies point downward only: apps → bindings → crates → `kastio-proto
 
 ## Rules for the apps
 
-- **Android**: Kotlin, minimum API 29. No UI beyond the tile, the capture-consent flow and one settings activity. The Rust library owns networking; Kotlin owns capture and encoding.
+- **Android**: Kotlin, minimum API 29. No UI beyond the tile, the home-screen widget, the capture-consent flow and one settings activity. The Rust library owns networking; Kotlin owns capture and encoding.
 - **webOS**: plain TypeScript, no UI framework, output must run on Chromium 87. Detect features at runtime; do not sniff versions.
 - Do not add app frameworks (Tauri, Flutter, React Native, Enact) without asking.
 
