@@ -7,6 +7,7 @@
 //! decoding AAC to PCM. The main thread owns the SDL window and the remote.
 
 mod audio;
+mod latency;
 mod launch;
 mod log;
 mod ndl;
@@ -20,9 +21,9 @@ use std::time::{Duration, Instant};
 use kastio_proto::congestion::BitrateLimits;
 use kastio_proto::control::{AudioCapability, Track, VideoCapability};
 use kastio_proto::negotiate::Capabilities;
-use kastio_proto::session::FEATURE_STATS;
+use kastio_proto::session::{FEATURE_STATS, ReceiverReport};
 use kastio_proto::{Config, Event, Flags, Role, Token};
-use kastio_transport::{Handle, random_nonce, uri};
+use kastio_transport::{Handle, now, random_nonce, uri};
 
 use crate::audio::{AacDecoder, to_s16le};
 use crate::launch::LaunchParams;
@@ -97,9 +98,13 @@ fn run_session(
         let (mut video_track, mut audio_track) = (0u8, 0u8);
         let (mut video_frames, mut audio_frames, mut errors) = (0u64, 0u64, 0u64);
         let mut last_report = Instant::now();
+        let mut last_log = Instant::now();
+        let mut delay = Duration::ZERO;
+        let mut audio_age_ms = 0u64;
         while let Some(event) = events.recv().await {
             match event {
                 Event::Select(select) => {
+                    delay = Duration::from_millis(select.target_delay_ms);
                     for track in &select.tracks {
                         match track {
                             Track::Video(v) => {
@@ -117,7 +122,9 @@ fn run_session(
                     handle.ready(select.select_id).map_err(|e| e.to_string())?;
                 }
                 Event::Frame {
-                    header, payload, ..
+                    header,
+                    payload,
+                    render_at,
                 } => {
                     let origin = *origin.get_or_insert(header.pts);
                     let pts = scale_pts(&params.pts_unit, header.pts, origin);
@@ -137,6 +144,9 @@ fn run_session(
                                 .ok();
                         } else if let Some(decoder) = aac.as_mut() {
                             audio_frames += 1;
+                            if let Some(at) = render_at {
+                                audio_age_ms = latency::handoff_age_ms(now(), at, delay);
+                            }
                             match decoder.decode(&payload) {
                                 Ok(pcm) => {
                                     if let Err(e) = ndl.audio(&to_s16le(pcm), pts) {
@@ -158,13 +168,26 @@ fn run_session(
                 }
                 _ => {}
             }
-            if last_report.elapsed() > Duration::from_secs(2) {
+            // The spec's stats cadence.
+            if last_report.elapsed() >= Duration::from_millis(200) {
                 last_report = Instant::now();
-                let s = handle.stats();
-                log!(
-                    "video {video_frames} audio {audio_frames} errors {errors} rtt {:?}",
-                    s.rtt
-                );
+                let audio = ndl.audio_buffer();
+                let queued = audio.and_then(|(total, available)| latency::queued_audio_ms(total, available));
+                let latency = latency::latency_ms(audio_age_ms, queued.unwrap_or(0));
+                let _ = handle.set_receiver_report(ReceiverReport {
+                    buffer_ms: queued.unwrap_or(0),
+                    decode_ms: 0,
+                    latency_ms: latency,
+                });
+                if last_log.elapsed() >= Duration::from_secs(2) {
+                    last_log = Instant::now();
+                    let s = handle.stats();
+                    log!(
+                        "video {video_frames} audio {audio_frames} errors {errors} rtt {:?} audio_buf {audio:?} queued_ms {queued:?} age_ms {audio_age_ms} latency_ms {latency} video_render_buf {:?}",
+                        s.rtt,
+                        ndl.video_render_buffer()
+                    );
+                }
             }
         }
         Ok(())

@@ -62,6 +62,7 @@ type VoidFn = unsafe extern "C" fn() -> c_int;
 type ErrorFn = unsafe extern "C" fn() -> *const c_char;
 type StateFn = unsafe extern "C" fn(c_int) -> c_int;
 type AreaFn = unsafe extern "C" fn(c_int, c_int, c_int, c_int) -> c_int;
+type IntOutFn = unsafe extern "C" fn(*mut c_int) -> c_int;
 
 /// A failed NDL call with its message.
 #[derive(Debug)]
@@ -193,6 +194,34 @@ impl Ndl {
     /// Returns [`NdlError`] if NDL rejects it.
     pub fn audio(&self, pcm: &[u8], pts: i64) -> Result<(), NdlError> {
         self.play(b"NDL_DirectAudioPlay\0", pcm, pts)
+    }
+
+    /// NDL's audio buffer as `(total, available)` bytes (API 2, webOS 5+).
+    #[must_use]
+    pub fn audio_buffer(&self) -> Option<(i32, i32)> {
+        Some((
+            self.read_int(b"NDL_DirectAudioGetTotalBufferSize\0")?,
+            self.read_int(b"NDL_DirectAudioGetAvailableBufferSize\0")?,
+        ))
+    }
+
+    /// What NDL calls the video render buffer length; the unit is not documented.
+    #[must_use]
+    pub fn video_render_buffer(&self) -> Option<i32> {
+        self.read_int(b"NDL_DirectVideoGetRenderBufferLength\0")
+    }
+
+    /// Calls an `int f(int *out)` query; `None` if missing, failing or not loaded.
+    fn read_int(&self, name: &[u8]) -> Option<i32> {
+        if !self.loaded {
+            return None;
+        }
+        let query = self.sym::<IntOutFn>(name).ok()?;
+        let mut value: c_int = 0;
+        // SAFETY: the header declares `int f(int *out)`; NDL writes one int
+        // through the pointer during the call, which points at a live local.
+        let rc = unsafe { query(&raw mut value) };
+        (rc == 0).then_some(value)
     }
 
     fn play(&self, name: &[u8], data: &[u8], pts: i64) -> Result<(), NdlError> {
