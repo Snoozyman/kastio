@@ -12,6 +12,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.hardware.display.VirtualDisplay
+import android.hardware.display.DisplayManager
 import android.media.AudioManager
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
@@ -21,6 +22,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.util.Log
+import android.view.Display
 import android.widget.Toast
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
@@ -322,6 +324,7 @@ class CastService : Service(), KastioSource.Listener {
         try {
             val tracks = JSONObject(selectJson).getJSONArray("tracks")
             val track = (0 until tracks.length()).map(tracks::getJSONObject).first { it.getString("kind") == "video" }
+            val panel = getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY).mode
             display = video.start(
                 source,
                 projection,
@@ -329,6 +332,9 @@ class CastService : Service(), KastioSource.Listener {
                 track.getInt("width"),
                 track.getInt("height"),
                 track.getInt("fps"),
+                fill = runBlocking { loadSettings() }.fillTv,
+                panelWidth = panel.physicalWidth,
+                panelHeight = panel.physicalHeight,
             )
         } catch (e: Exception) {
             Log.e(TAG, "cannot start video for select $selectJson", e)

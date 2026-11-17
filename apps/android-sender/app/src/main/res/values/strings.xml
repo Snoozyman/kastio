@@ -21,6 +21,8 @@
     <string name="pref_quality">Quality</string>
     <string name="pref_audio">Audio</string>
     <string name="pref_audio_summary">Send the sound of apps that allow capture</string>
+    <string name="pref_fill_tv">Fill the TV screen</string>
+    <string name="pref_fill_tv_summary">In landscape, crop the phone\'s side edges so the picture fills the TV. Off: show the whole screen with bars</string>
     <string name="pref_phone_sound">Also play sound on the phone</string>
     <string name="pref_phone_sound_summary">Off: the phone stays silent while the TV plays the sound</string>
     <string name="pref_tile">Quick Settings tile</string>

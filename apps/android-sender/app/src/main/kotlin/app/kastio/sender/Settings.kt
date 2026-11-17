@@ -26,12 +26,13 @@ enum class Quality(val key: String, val width: Int, val height: Int) {
     }
 }
 
-data class CastSettings(val quality: Quality, val audio: Boolean, val phoneSound: Boolean)
+data class CastSettings(val quality: Quality, val audio: Boolean, val phoneSound: Boolean, val fillTv: Boolean)
 
 object SettingsKeys {
     val QUALITY = stringPreferencesKey("quality")
     val AUDIO = booleanPreferencesKey("audio")
     val PHONE_SOUND = booleanPreferencesKey("phone_sound")
+    val FILL_TV = booleanPreferencesKey("fill_tv")
 }
 
 suspend fun Context.loadSettings(): CastSettings {
@@ -40,6 +41,7 @@ suspend fun Context.loadSettings(): CastSettings {
         quality = Quality.of(prefs[SettingsKeys.QUALITY]),
         audio = prefs[SettingsKeys.AUDIO] ?: true,
         phoneSound = prefs[SettingsKeys.PHONE_SOUND] ?: false,
+        fillTv = prefs[SettingsKeys.FILL_TV] ?: true,
     )
 }
 

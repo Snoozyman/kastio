@@ -16,6 +16,12 @@
 
     <SwitchPreferenceCompat
         app:defaultValue="true"
+        app:key="fill_tv"
+        app:summary="@string/pref_fill_tv_summary"
+        app:title="@string/pref_fill_tv" />
+
+    <SwitchPreferenceCompat
+        app:defaultValue="true"
         app:key="audio"
         app:summary="@string/pref_audio_summary"
         app:title="@string/pref_audio" />

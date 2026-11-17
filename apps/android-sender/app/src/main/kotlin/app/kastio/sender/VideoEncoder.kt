@@ -32,12 +32,15 @@ class VideoEncoder(val quality: Quality) {
     val profiles: List<String> = if (supportsHigh) listOf("high", "baseline") else listOf("baseline")
 
     private var config: ByteBuffer? = null
+    private var renderer: CropRenderer? = null
 
     @Volatile private var configSent = false
 
     /**
      * Starts encoding at the size and rate the TV accepted in `select`,
-     * which never exceed [quality] and [FPS].
+     * which never exceed [quality] and [FPS]. With [fill], a landscape screen
+     * fills the frame: the screen is captured at its own aspect
+     * ([panelWidth] x [panelHeight]) and the centre is kept (see [FillCrop]).
      */
     fun start(
         source: KastioSource,
@@ -46,6 +49,9 @@ class VideoEncoder(val quality: Quality) {
         width: Int,
         height: Int,
         fps: Int,
+        fill: Boolean,
+        panelWidth: Int,
+        panelHeight: Int,
     ): VirtualDisplay {
         val format = MediaFormat.createVideoFormat(MIME, width, height).apply {
             setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
@@ -83,13 +89,25 @@ class VideoEncoder(val quality: Quality) {
         codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
         val surface = codec.createInputSurface()
         codec.start()
+        val plan = FillCrop.plan(panelWidth, panelHeight, width, height)
+        val renderer = if (fill && plan != FillCrop.Plan(width, height, 0, 0)) {
+            try {
+                CropRenderer(surface, width, height, plan)
+            } catch (e: CropRenderer.GlException) {
+                Log.w(TAG, "fill unavailable, sending the whole screen", e)
+                null
+            }
+        } else {
+            null
+        }
+        this.renderer = renderer
         return requireNotNull(projection.createVirtualDisplay(
             "kastio",
-            width,
-            height,
+            renderer?.let { plan.captureWidth } ?: width,
+            renderer?.let { plan.captureHeight } ?: height,
             densityDpi,
             DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
-            surface,
+            renderer?.input ?: surface,
             null,
             null,
         )) { "virtual display was not created" }
@@ -108,6 +126,8 @@ class VideoEncoder(val quality: Quality) {
     }
 
     fun stop() {
+        renderer?.release()
+        renderer = null
         try {
             codec.stop()
         } catch (_: IllegalStateException) {
