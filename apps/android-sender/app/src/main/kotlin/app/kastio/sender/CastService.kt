@@ -82,6 +82,7 @@ class CastService : Service(), KastioSource.Listener {
         val code = intent.getIntExtra(EXTRA_RESULT_CODE, 0)
         try {
             val settings = runBlocking { loadSettings() }
+            val advertise = runBlocking { DebugOverrides.advertise(this@CastService) }
             val manager = getSystemService(MediaProjectionManager::class.java)
             val projection = requireNotNull(manager.getMediaProjection(code, requireNotNull(data) { "no consent data" })) {
                 "capture consent was not usable"
@@ -105,13 +106,14 @@ class CastService : Service(), KastioSource.Listener {
                     capabilitiesJson = capabilities(video, withAudio),
                     token = token,
                     sessionId = sessionId,
+                    port = advertise.port,
                 ),
                 this,
             )
             this.source = source
 
             val port = source.stats().boundPort
-            val uri = Pairing.connectUri(wifiAddress() ?: "127.0.0.1", port, sessionId)
+            val uri = Pairing.connectUri(advertise.host ?: wifiAddress() ?: "127.0.0.1", port, sessionId)
             val launchParams = Pairing.launchParams(uri, token)
             if (BuildConfig.DEBUG) {
                 // Debug builds only: `kastio-test-sink --adb` reads this.
@@ -139,6 +141,7 @@ class CastService : Service(), KastioSource.Listener {
         val saved = Devices.load(this) ?: return
         try {
             val found = Discovery.find(this, saved.id)
+                ?: DebugOverrides.fallback(saved)
                 ?: throw Launcher.LaunchException(getString(R.string.device_not_found, saved.name))
             val device = found.copy(name = saved.name, ssapKey = saved.ssapKey)
             if (device != saved) {
