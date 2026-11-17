@@ -4,6 +4,8 @@
 
 #![forbid(unsafe_code)]
 
+mod webos_repo;
+
 use std::error::Error;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
@@ -21,6 +23,9 @@ tasks:
   android   native libraries for all Android ABIs, the AAR and the debug APK
   webos     WebAssembly module plus the .ipk
   webos-native  native receiver for webOS TVs plus its .ipk (needs the webOS toolchain)
+  webos-repo <base-url> [--source-url URL] [--allow-http]
+            both receivers plus a Homebrew Channel repository in dist/webos-repo,
+            for hosting at <base-url>
   header    regenerate crates/kastio-ffi/include/kastio.h with cbindgen
   vectors   regenerate golden vectors (requires an approved spec change)
   valgrind  run the C smoke test under valgrind";
@@ -40,6 +45,7 @@ fn main() -> ExitCode {
         Some("android") => android(),
         Some("webos") => webos(),
         Some("webos-native") => webos_native(),
+        Some("webos-repo") => webos_repo_task(&env::args().skip(2).collect::<Vec<_>>()),
         Some("header") => header(),
         Some("vectors") => vectors(),
         Some("valgrind") => c_smoke(&["valgrind", "--error-exitcode=9", "--leak-check=full"]),
@@ -203,6 +209,103 @@ fn gradle_output(dir: &Path, tasks: &[&str]) -> Result<String> {
         .into());
     }
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
+/// What Homebrew Channel shows for each receiver.
+const WEB_DESCRIPTION: &str = "Kastio receiver for LG webOS TVs (webOS 22 and later): shows the screen and sound cast from the Kastio Android app. Runs in the TV's browser engine on every supported TV, about one second behind the phone. Install the native receiver too for much lower latency; the phone picks it when present.";
+const NATIVE_DESCRIPTION: &str = "Low-latency Kastio receiver for LG webOS TVs (webOS 22 and later): plays casts from the Kastio Android app through the TV's own hardware decoder, about a tenth of a second behind the phone. The phone uses it when it is installed and falls back to the web receiver otherwise.";
+
+/// Builds both receivers and writes a Homebrew Channel repository for
+/// `args[0]` into `dist/webos-repo`.
+fn webos_repo_task(args: &[String]) -> Result {
+    let mut base = None;
+    let mut source_url = None;
+    let mut allow_http = false;
+    let mut it = args.iter();
+    while let Some(arg) = it.next() {
+        match arg.as_str() {
+            "--source-url" => {
+                source_url = Some(it.next().ok_or("--source-url needs a URL")?.clone())
+            }
+            "--allow-http" => allow_http = true,
+            other if base.is_none() && !other.starts_with("--") => base = Some(other.to_owned()),
+            other => return Err(format!("unexpected argument {other}").into()),
+        }
+    }
+    let base = webos_repo::base_url(
+        base.as_deref()
+            .ok_or("usage: cargo xtask webos-repo <base-url>")?,
+        allow_http,
+    )?;
+
+    webos()?;
+    webos_native()?;
+
+    let root = root();
+    let out = root.join("dist/webos-repo");
+    if out.exists() {
+        fs::remove_dir_all(&out)?;
+    }
+    fs::create_dir_all(&out)?;
+    let receivers = [
+        (
+            "apps/webos-receiver/static",
+            "all",
+            "Kastio receiver",
+            WEB_DESCRIPTION,
+        ),
+        (
+            "apps/webos-native-receiver/package",
+            "arm",
+            "Kastio receiver (native)",
+            NATIVE_DESCRIPTION,
+        ),
+    ];
+    let mut apps = Vec::new();
+    for (dir, arch, title, description) in receivers {
+        let info: serde_json::Value =
+            serde_json::from_slice(&fs::read(root.join(dir).join("appinfo.json"))?)?;
+        let field = |key: &str| -> Result<String> {
+            Ok(info[key]
+                .as_str()
+                .ok_or(format!("{dir}/appinfo.json lacks {key}"))?
+                .to_owned())
+        };
+        let (id, version) = (field("id")?, field("version")?);
+        let ipk_file = format!("{id}_{version}_{arch}.ipk");
+        let ipk = fs::read(root.join("dist").join(&ipk_file))?;
+        fs::write(out.join(&ipk_file), &ipk)?;
+        let icon_file = format!("{id}.png");
+        fs::copy(root.join(dir).join("largeIcon.png"), out.join(&icon_file))?;
+        apps.push(webos_repo::App {
+            kind: field("type")?,
+            id,
+            version,
+            title: title.into(),
+            description: description.into(),
+            ipk_size: u64::try_from(ipk.len())?,
+            ipk_sha256: webos_repo::sha256_hex(&ipk),
+            ipk_file,
+            icon_file,
+        });
+    }
+    for app in &apps {
+        let manifest = webos_repo::manifest(app, &base, source_url.as_deref());
+        fs::write(
+            out.join(webos_repo::manifest_file(app)),
+            serde_json::to_vec_pretty(&manifest)?,
+        )?;
+    }
+    let repository = webos_repo::repository(&apps, &base, source_url.as_deref());
+    fs::write(
+        out.join("apps.json"),
+        serde_json::to_vec_pretty(&repository)?,
+    )?;
+    println!(
+        "repository in {}; upload its files to {base} and add {base}apps.json in Homebrew Channel",
+        out.display()
+    );
+    Ok(())
 }
 
 fn webos() -> Result {
