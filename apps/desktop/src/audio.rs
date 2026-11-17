@@ -141,6 +141,8 @@ struct Queue {
     output_latency: Duration,
     buffer: sync::Buffer,
     stats: AudioStats,
+    /// Underruns since the output opened.
+    total_underruns: u64,
 }
 
 /// Counters for the periodic log line: what makes sound crackle.
@@ -162,6 +164,7 @@ impl Queue {
             output_latency: Duration::ZERO,
             buffer: sync::Buffer::new(Instant::now()),
             stats: AudioStats::default(),
+            total_underruns: 0,
         }
     }
 
@@ -242,9 +245,17 @@ impl AudioOutput {
         });
     }
 
+    /// Underruns since the output opened.
+    #[must_use]
+    pub fn underruns(&self) -> u64 {
+        self.queue
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .total_underruns
+    }
+
     /// Audio queued ahead of the speaker, including the device's own delay.
     #[must_use]
-    #[expect(dead_code, reason = "the latency report reads it")]
     pub fn queued(&self) -> Duration {
         let q = self.queue.lock().unwrap_or_else(PoisonError::into_inner);
         Duration::from_millis(q.queued_ms()) + q.output_latency
@@ -306,6 +317,7 @@ fn fill(
         data[written..].fill(0.0);
         q.playing = false;
         q.stats.underruns += 1;
+        q.total_underruns += 1;
         q.buffer.underrun(now);
     } else {
         // Judged on what is left after each callback: the buffer's low point.

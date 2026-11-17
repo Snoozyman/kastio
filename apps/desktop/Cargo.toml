@@ -15,6 +15,7 @@ path = "src/main.rs"
 [dependencies]
 bytemuck = { version = "1.25", features = ["derive"] }
 cpal = { version = "=0.18.2", features = ["pipewire", "pulseaudio"] }
+font8x8 = { version = "=0.3.1", default-features = false, features = ["unicode"] }
 ffmpeg-next = { version = "=9.0.0", default-features = false, features = ["codec", "format", "software-resampling"] }
 kastio-discovery = { path = "../../crates/kastio-discovery" }
 kastio-media = { path = "../../crates/kastio-media" }

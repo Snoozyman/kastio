@@ -8,7 +8,11 @@ use std::sync::Arc;
 
 use winit::window::Window;
 
+use crate::overlay::Image;
 use crate::video::{Colour, Frame};
+
+/// Gap between the badge and the window's top-right corner.
+const BADGE_MARGIN: f32 = 16.0;
 
 /// Uniforms for the shader: range then coefficients (see `shader.wgsl`).
 #[must_use]
@@ -38,6 +42,11 @@ pub fn fit(window: (u32, u32), picture: (u32, u32)) -> (f32, f32, f32, f32) {
     ((ww - w) / 2.0, (wh - h) / 2.0, w, h)
 }
 
+struct Badge {
+    bind_group: wgpu::BindGroup,
+    size: (u32, u32),
+}
+
 struct Planes {
     textures: [wgpu::Texture; 3],
     bind_group: wgpu::BindGroup,
@@ -54,6 +63,10 @@ pub struct Renderer {
     sampler: wgpu::Sampler,
     params: wgpu::Buffer,
     planes: Option<Planes>,
+    badge_pipeline: wgpu::RenderPipeline,
+    badge_layout: wgpu::BindGroupLayout,
+    badge_sampler: wgpu::Sampler,
+    badge: Option<Badge>,
 }
 
 impl Renderer {
@@ -186,6 +199,11 @@ impl Renderer {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
+        let (badge_pipeline, badge_layout) = badge_pipeline(&device, format);
+        let badge_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("badge"),
+            ..Default::default()
+        });
         Ok(Self {
             surface,
             device,
@@ -196,7 +214,68 @@ impl Renderer {
             sampler,
             params,
             planes: None,
+            badge_pipeline,
+            badge_layout,
+            badge_sampler,
+            badge: None,
         })
+    }
+
+    /// Shows the status badge in the top-right corner, or hides it.
+    pub fn set_badge(&mut self, image: Option<&Image>) {
+        let Some(image) = image else {
+            self.badge = None;
+            return;
+        };
+        let size = wgpu::Extent3d {
+            width: image.width,
+            height: image.height,
+            depth_or_array_layers: 1,
+        };
+        let texture = self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("badge"),
+            size,
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        self.queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            &image.rgba,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(image.width * 4),
+                rows_per_image: Some(image.height),
+            },
+            size,
+        );
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("badge"),
+            layout: &self.badge_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::Sampler(&self.badge_sampler),
+                },
+            ],
+        });
+        self.badge = Some(Badge {
+            bind_group,
+            size: (image.width, image.height),
+        });
     }
 
     pub fn resize(&mut self, width: u32, height: u32) {
@@ -346,10 +425,83 @@ impl Renderer {
                 pass.set_bind_group(0, &planes.bind_group, &[]);
                 pass.draw(0..3, 0..1);
             }
+            if let Some(badge) = &self.badge {
+                let (w, h) = (badge.size.0 as f32, badge.size.1 as f32);
+                let x = self.config.width as f32 - w - BADGE_MARGIN;
+                if x >= 0.0 && h + BADGE_MARGIN <= self.config.height as f32 {
+                    pass.set_viewport(x, BADGE_MARGIN, w, h, 0.0, 1.0);
+                    pass.set_pipeline(&self.badge_pipeline);
+                    pass.set_bind_group(0, &badge.bind_group, &[]);
+                    pass.draw(0..3, 0..1);
+                }
+            }
         }
         self.queue.submit([encoder.finish()]);
         self.queue.present(surface_texture);
     }
+}
+
+/// The pipeline that blends the badge texture over the picture, pixel for pixel.
+fn badge_pipeline(
+    device: &wgpu::Device,
+    format: wgpu::TextureFormat,
+) -> (wgpu::RenderPipeline, wgpu::BindGroupLayout) {
+    let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("badge"),
+        source: wgpu::ShaderSource::Wgsl(include_str!("overlay.wgsl").into()),
+    });
+    let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("badge"),
+        entries: &[
+            wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
+                count: None,
+            },
+            wgpu::BindGroupLayoutEntry {
+                binding: 1,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                count: None,
+            },
+        ],
+    });
+    let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: Some("badge"),
+        bind_group_layouts: &[Some(&layout)],
+        immediate_size: 0,
+    });
+    let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("badge"),
+        layout: Some(&pipeline_layout),
+        vertex: wgpu::VertexState {
+            module: &shader,
+            entry_point: Some("vs"),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            buffers: &[],
+        },
+        primitive: wgpu::PrimitiveState::default(),
+        depth_stencil: None,
+        multisample: wgpu::MultisampleState::default(),
+        fragment: Some(wgpu::FragmentState {
+            module: &shader,
+            entry_point: Some("fs"),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            targets: &[Some(wgpu::ColorTargetState {
+                format,
+                blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
+        }),
+        multiview_mask: None,
+        cache: None,
+    });
+    (pipeline, layout)
 }
 
 #[cfg(test)]
