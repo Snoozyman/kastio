@@ -54,6 +54,9 @@ The user wants to cast from the phone to a desktop app, and later from the deskt
 - **Decoding:** the FFmpeg libraries (LGPL builds, without GPL parts) for H.264 and AAC, for hardware decoding on every OS.
 - **Discovery:** the receiver announces itself over SSDP like `tools/test-sink --discoverable` and takes the launch parameters by HTTP POST, so the phone's device list finds it unchanged.
 - **Sender:** needs live screen and audio capture per OS (PipeWire and the desktop portal on Linux) and SSDP discovery plus SSAP launch in Rust, ported from the Android app.
+- **Layout (decided 2026-11-17):** one desktop app, `apps/desktop`, binary `kastio`: the receiver now, the sender added to the same app later. SSDP announce and search and the launch handshake move into a new crate, `crates/kastio-discovery` (MIT OR Apache-2.0), shared by `tools/test-sink`, the desktop app and later the sender.
+- **Window, video and sound (decided 2026-11-17):** winit for the window and keys, wgpu for drawing the decoded YUV frames with a shader, cpal for audio output. Audio is the master clock, as the spec requires.
+- **Gate:** the phone casts to the desktop app on Linux with no manual steps; picture and sound play in a window, the latency the app reports stays at or under 150 ms for 10 minutes, and closing the window ends the cast on the phone.
 
 ### Android app
 
