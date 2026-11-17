@@ -4,6 +4,7 @@
 //! network, take a launch from the phone, run the Kastio session as a sink and
 //! decode what arrives. After a cast it announces again.
 
+use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -16,6 +17,8 @@ use kastio_proto::{Config, Event, Flags, Role, SessionId, Token};
 use kastio_transport::{random_nonce, uri};
 use tokio::sync::mpsc::UnboundedReceiver;
 
+use crate::audio::{AudioDecoder, AudioOutput};
+use crate::sync::{self, SharedClock};
 use crate::video::{Frame, VideoDecoder};
 
 /// What the receiver tells the window.
@@ -25,7 +28,7 @@ pub enum Status {
     Waiting(String),
     /// A phone is casting.
     Casting,
-    /// A new picture is in the shared slot.
+    /// A new picture is in the shared queue.
     NewPicture,
 }
 
@@ -38,8 +41,13 @@ pub enum Command {
     Quit,
 }
 
-/// The newest decoded picture; the window takes it when it draws.
-pub type PictureSlot = Arc<Mutex<Option<Frame>>>;
+/// Decoded pictures waiting for their time; the window takes them.
+pub type Pictures = Arc<Mutex<VecDeque<Frame>>>;
+
+/// Pictures wait for their sound, which can be a quarter of a second behind
+/// on a desktop audio stack; more than this span waiting means the window is
+/// not keeping up, and the oldest go.
+const MAX_WAITING_US: u64 = 1_000_000;
 
 /// Where the receiver reports to; returns false once the window is gone.
 pub type Notify = Box<dyn Fn(Status) -> bool + Send>;
@@ -53,7 +61,8 @@ enum After {
 pub fn run(
     name: &str,
     seed: &str,
-    picture: &PictureSlot,
+    pictures: &Pictures,
+    clock: &SharedClock,
     notify: &Notify,
     mut commands: UnboundedReceiver<Command>,
 ) {
@@ -96,7 +105,13 @@ pub fn run(
                     continue;
                 }
             };
-            match cast(&launch, picture, notify, &mut commands).await {
+            let result = cast(&launch, pictures, clock, notify, &mut commands).await;
+            sync::write(clock, None);
+            pictures
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clear();
+            match result {
                 Ok(After::NextCast) => {}
                 Ok(After::Quit) => return,
                 Err(e) => eprintln!("receiver: cast failed: {e}"),
@@ -137,7 +152,8 @@ fn sink_config(token: Token, session: SessionId) -> Result<Config, String> {
 
 async fn cast(
     launch: &str,
-    picture: &PictureSlot,
+    pictures: &Pictures,
+    clock: &SharedClock,
     notify: &Notify,
     commands: &mut UnboundedReceiver<Command>,
 ) -> Result<After, String> {
@@ -156,17 +172,40 @@ async fn cast(
             .map_err(|e| e.to_string())?;
     notify(Status::Casting);
     let mut video: Option<(u8, VideoDecoder)> = None;
+    let mut audio_track = None;
+    let mut audio_decoder: Option<AudioDecoder> = None;
+    let mut output: Option<AudioOutput> = None;
     let mut quitting = false;
     loop {
         tokio::select! {
             event = events.recv() => match event {
                 Some(Event::Select(select)) => {
                     for track in &select.tracks {
-                        if let Track::Video(v) = track {
-                            video = Some((v.id, VideoDecoder::new().map_err(|e| e.to_string())?));
+                        match track {
+                            Track::Video(v) => {
+                                video = Some((v.id, VideoDecoder::new().map_err(|e| e.to_string())?));
+                            }
+                            Track::Audio(a) => {
+                                audio_track = Some(a.id);
+                                // Without sound the pictures run on arrival.
+                                output = AudioOutput::open(Arc::clone(clock))
+                                    .map_err(|e| eprintln!("receiver: no sound: {e}"))
+                                    .ok();
+                            }
                         }
                     }
                     handle.ready(select.select_id).map_err(|e| e.to_string())?;
+                }
+                Some(Event::Frame { header, payload, .. }) if Some(header.track) == audio_track => {
+                    if header.flags.contains(Flags::CONFIG) {
+                        audio_decoder = AudioDecoder::new(&payload)
+                            .map_err(|e| eprintln!("receiver: audio config: {e}"))
+                            .ok();
+                    } else if let (Some(decoder), Some(out)) = (audio_decoder.as_mut(), output.as_ref()) {
+                        for (pts, samples) in decoder.decode(&payload, header.pts) {
+                            out.push(pts, samples);
+                        }
+                    }
                 }
                 Some(Event::Frame { header, payload, .. }) => {
                     // CONFIG carries the parameter sets alone; the phone also puts
@@ -176,7 +215,16 @@ async fn cast(
                         && !header.flags.contains(Flags::CONFIG)
                     {
                         for frame in decoder.decode(&payload, header.pts) {
-                            *picture.lock().unwrap_or_else(PoisonError::into_inner) = Some(frame);
+                            {
+                                let mut queue = pictures.lock().unwrap_or_else(PoisonError::into_inner);
+                                queue.push_back(frame);
+                                while let (Some(oldest), Some(newest)) = (queue.front(), queue.back()) {
+                                    if newest.pts_us.saturating_sub(oldest.pts_us) <= MAX_WAITING_US {
+                                        break;
+                                    }
+                                    queue.pop_front();
+                                }
+                            }
                             if !notify(Status::NewPicture) {
                                 handle.close(Some("closed on the desktop".into()));
                                 quitting = true;

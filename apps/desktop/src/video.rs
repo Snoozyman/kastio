@@ -30,7 +30,6 @@ pub struct Colour {
 #[derive(Debug, Clone)]
 pub struct Frame {
     /// Capture time on the source clock, in microseconds.
-    #[expect(dead_code, reason = "audio-led presentation timing reads it")]
     pub pts_us: u64,
     pub width: u32,
     pub height: u32,

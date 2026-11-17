@@ -14,9 +14,10 @@ path = "src/main.rs"
 
 [dependencies]
 bytemuck = { version = "1.25", features = ["derive"] }
-cpal = "=0.18.2"
+cpal = { version = "=0.18.2", features = ["pipewire", "pulseaudio"] }
 ffmpeg-next = { version = "=9.0.0", default-features = false, features = ["codec", "format", "software-resampling"] }
 kastio-discovery = { path = "../../crates/kastio-discovery" }
+kastio-media = { path = "../../crates/kastio-media" }
 kastio-proto.workspace = true
 kastio-transport = { path = "../../crates/kastio-transport" }
 pollster = "=1.0.1"

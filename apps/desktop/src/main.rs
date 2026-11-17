@@ -10,28 +10,33 @@
 //! Keys: F11 or F toggles full screen, Esc leaves full screen or ends the
 //! cast. Closing the window ends the cast and quits.
 
+mod audio;
 mod receiver;
 mod render;
+mod sync;
 mod video;
 
+use std::collections::VecDeque;
 use std::process::ExitCode;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
+use std::time::{Duration, Instant};
 
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
-use winit::event::{ElementState, KeyEvent, WindowEvent};
-use winit::event_loop::{ActiveEventLoop, EventLoop};
+use winit::event::{ElementState, KeyEvent, StartCause, WindowEvent};
+use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{Key, NamedKey};
 use winit::window::{Fullscreen, Window, WindowId};
 
-use crate::receiver::{Command, PictureSlot, Status};
+use crate::receiver::{Command, Pictures, Status};
 use crate::render::Renderer;
 
 struct App {
     commands: UnboundedSender<Command>,
-    picture: PictureSlot,
+    pictures: Pictures,
+    clock: sync::SharedClock,
     window: Option<Arc<Window>>,
     renderer: Option<Renderer>,
 }
@@ -127,7 +132,7 @@ impl ApplicationHandler<Status> for App {
         }
     }
 
-    fn user_event(&mut self, _event_loop: &ActiveEventLoop, status: Status) {
+    fn user_event(&mut self, event_loop: &ActiveEventLoop, status: Status) {
         match status {
             Status::Waiting(name) => {
                 self.set_title(&format!("Kastio · waiting for a phone · {name}"));
@@ -137,18 +142,44 @@ impl ApplicationHandler<Status> for App {
                 self.redraw();
             }
             Status::Casting => self.set_title("Kastio · casting"),
-            Status::NewPicture => {
-                let frame = self
-                    .picture
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .take();
-                if let (Some(frame), Some(r)) = (frame, &mut self.renderer) {
-                    r.set_picture(&frame);
-                    self.redraw();
+            Status::NewPicture => self.present_due(event_loop),
+        }
+    }
+
+    fn new_events(&mut self, event_loop: &ActiveEventLoop, cause: StartCause) {
+        if let StartCause::ResumeTimeReached { .. } = cause {
+            self.present_due(event_loop);
+        }
+    }
+}
+
+impl App {
+    /// Shows the newest picture whose time has come on the audio clock, and
+    /// wakes again when the next one is due. Without sound, pictures show as
+    /// they arrive.
+    fn present_due(&mut self, event_loop: &ActiveEventLoop) {
+        let now = Instant::now();
+        let clock = sync::read(&self.clock).map(|c| c.pts_at(now));
+        let (frame, wait) = {
+            let mut queue = self.pictures.lock().unwrap_or_else(PoisonError::into_inner);
+            match clock {
+                None => (queue.drain(..).next_back(), None),
+                Some(now_us) => {
+                    let pts: Vec<u64> = queue.iter().map(|f| f.pts_us).collect();
+                    let choice = sync::choose(&pts, now_us);
+                    let frame = choice.show.and_then(|i| queue.drain(..=i).next_back());
+                    (frame, choice.wait_us)
                 }
             }
+        };
+        if let (Some(frame), Some(r)) = (frame, &mut self.renderer) {
+            r.set_picture(&frame);
+            self.redraw();
         }
+        event_loop.set_control_flow(match wait {
+            Some(us) => ControlFlow::WaitUntil(now + Duration::from_micros(us)),
+            None => ControlFlow::Wait,
+        });
     }
 }
 
@@ -187,21 +218,25 @@ fn main() -> ExitCode {
     };
     let proxy = event_loop.create_proxy();
     let (commands, command_rx) = unbounded_channel();
-    let picture: PictureSlot = Arc::new(Mutex::new(None));
-    let receiver_picture = Arc::clone(&picture);
+    let pictures: Pictures = Arc::new(Mutex::new(VecDeque::new()));
+    let clock: sync::SharedClock = Arc::new(Mutex::new(None));
+    let receiver_pictures = Arc::clone(&pictures);
+    let receiver_clock = Arc::clone(&clock);
     let receiver = thread::spawn(move || {
         let notify: receiver::Notify = Box::new(move |status| proxy.send_event(status).is_ok());
         receiver::run(
             &name,
             &format!("desktop:{host}"),
-            &receiver_picture,
+            &receiver_pictures,
+            &receiver_clock,
             &notify,
             command_rx,
         );
     });
     let mut app = App {
         commands,
-        picture,
+        pictures,
+        clock,
         window: None,
         renderer: None,
     };
