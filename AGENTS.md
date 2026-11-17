@@ -113,7 +113,7 @@ Dependencies point downward only: apps → bindings → crates → `kastio-proto
 
 ## Rules for the apps
 
-- **Android**: Kotlin, minimum API 29. No UI beyond the tile, the home-screen widget, the capture-consent flow and one settings activity. The Rust library owns networking; Kotlin owns capture and encoding.
+- **Android**: Kotlin, minimum API 29. No UI beyond the tile, the home-screen widget, the capture-consent flow, the "Play on TV" share dialog and one settings activity. The Rust library owns networking; Kotlin owns capture and encoding.
 - **webOS**: plain TypeScript, no UI framework, output must run on Chromium 87. Detect features at runtime; do not sniff versions.
 - Do not add app frameworks (Tauri, Flutter, React Native, Enact) without asking.
 

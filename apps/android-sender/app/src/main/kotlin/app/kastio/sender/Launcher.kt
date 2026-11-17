@@ -48,6 +48,21 @@ object Launcher {
         }
     }
 
+    /**
+     * Has an LG TV play a stream itself: the web receiver's media mode gets
+     * the URL (spec-free: no Kastio session, the TV fetches the stream).
+     */
+    suspend fun launchMedia(context: Context, device: Device, url: String, onPrompt: () -> Unit) =
+        withContext(Dispatchers.IO) {
+            if (device.kind != DeviceKind.LG_TV) throw LaunchException(context.getString(R.string.share_needs_tv))
+            SsapClient.connect(Discovery.wifiNetwork(context), device.host).use { tv ->
+                val key = tv.register(device.ssapKey, onPrompt)
+                if (key != device.ssapKey) Devices.saveSsapKey(context, device.id, key)
+                tv.launch(Ssap.WEB_RECEIVER, JSONObject().put("media", url))
+                Log.i(TAG, "sent a stream to ${device.name}")
+            }
+        }
+
     private suspend fun launchOnTv(context: Context, device: Device, launchParams: String, onPrompt: () -> Unit): Launched {
         val params = try {
             JSONObject(launchParams)

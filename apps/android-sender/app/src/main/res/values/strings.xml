@@ -75,5 +75,13 @@
     <string name="widget_cast">Cast</string>
     <string name="widget_stop">Stop</string>
     <string name="widget_choose">Choose</string>
+    <string name="share_label">Play on TV</string>
+    <string name="share_title">Kastio</string>
+    <string name="share_finding">Finding the video on this page…</string>
+    <string name="share_sending">Sending the video to the TV…</string>
+    <string name="share_playing">Playing on %1$s</string>
+    <string name="share_no_link">Nothing to play: the shared text has no web link</string>
+    <string name="share_no_stream">No playable video found on this page</string>
+    <string name="share_needs_tv">Choose an LG TV in Kastio first</string>
     <string name="cast_failed">Kastio could not start: %1$s</string>
 </resources>

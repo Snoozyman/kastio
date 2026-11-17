@@ -7,6 +7,9 @@
         <item name="colorAccent">@color/kastio_teal</item>
     </style>
 
+    <!-- Share → Play on TV: only its progress dialog shows. -->
+    <style name="Theme.Kastio.Dialog" parent="Theme.Kastio.Transparent" />
+
     <!-- The consent flow shows only the system dialogs. -->
     <style name="Theme.Kastio.Transparent" parent="Theme.AppCompat.DayNight.NoActionBar">
         <item name="android:windowIsTranslucent">true</item>
