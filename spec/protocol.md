@@ -33,6 +33,7 @@ Recommended decisions for the MVP:
 
 - **Plain WebSocket is accepted on the local network.** Token authentication still applies. Payload encryption is the first security item after the MVP.
 - **The source captures into a fixed 1920x1080 landscape frame.** A phone held in portrait appears pillarboxed. This avoids renegotiating resolution on every rotation.
+  - **Exception for desktop sinks (approved 2026-11-17).** A sink shown in a resizable window may receive the source's own screen shape instead: the source advertises its screen, in the orientation it has when the cast starts, scaled to fit the sink's maximum, as its `maxWidth` and `maxHeight`, and `select` picks that size as usual. Nothing on the wire changes. Rotating during the cast letterboxes or pillarboxes within that shape until the next cast, since mid-session `select` is deferred. TVs keep the fixed frame.
 - **Starting bitrate is 6 Mbit/s**, with a floor of 1 Mbit/s and a ceiling of 12 Mbit/s.
 - **A dropped connection ends the session.** The user taps the tile again.
 
