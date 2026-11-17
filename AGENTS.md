@@ -76,6 +76,11 @@ Ask before changing any licence file, licence field or the Play Billing exceptio
 3. Gates that need hardware (a WebAssembly module loading on a webOS 22 TV, phone-to-TV streaming, the 60 minute soak) cannot be run by you. Prepare exact step-by-step instructions for the user, and wait for their result.
 4. Anything in the plan marked "verify" (TV discovery and the SSAP launch calls) comes from community implementations. Treat it as a hypothesis: research it, implement it behind a small interface, and ask the user to confirm on a real TV.
 5. Keep changes small. One logical change per commit, with tests in the same commit.
+6. Commit messages: a one-line subject `<type>: <message>`, lowercase, with type one of
+   `add`, `fix`, `refactor`, `remove`, `perf`, `docs`, `test`, `style`, `build`, `ci`,
+   `chore`, `revert`. A `fix` names the commit that caused the bug (`fix: … caused by #<hash>`).
+   Add a body of 2 to 4 lines only when the subject cannot explain the change. Keep the
+   `Co-Authored-By` trailer last.
 
 ## Repository layout
 
