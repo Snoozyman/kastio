@@ -14,6 +14,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.HandlerThread
 import android.util.Log
+import android.view.Surface
 import app.kastio.binding.KastioSource
 import java.nio.ByteBuffer
 
@@ -56,6 +57,52 @@ class VideoEncoder(val quality: Quality) {
         panelWidth: Int,
         panelHeight: Int,
     ): VirtualDisplay {
+        val target = prepare(source, width, height, fps, fill, panelWidth, panelHeight)
+        return requireNotNull(projection.createVirtualDisplay(
+            "kastio",
+            target.width,
+            target.height,
+            densityDpi,
+            DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
+            target.surface,
+            null,
+            null,
+        )) { "virtual display was not created" }
+    }
+
+    /**
+     * Takes over an existing virtual display, for a mid-cast `select`: a
+     * projection may create only one virtual display (Android 14+), so the
+     * display is resized and pointed at this encoder instead.
+     */
+    fun attach(
+        display: VirtualDisplay,
+        source: KastioSource,
+        densityDpi: Int,
+        width: Int,
+        height: Int,
+        fps: Int,
+        fill: Boolean,
+        panelWidth: Int,
+        panelHeight: Int,
+    ) {
+        val target = prepare(source, width, height, fps, fill, panelWidth, panelHeight)
+        display.resize(target.width, target.height, densityDpi)
+        display.surface = target.surface
+    }
+
+    /** Where the virtual display draws, and at what size. */
+    private class Target(val surface: Surface, val width: Int, val height: Int)
+
+    private fun prepare(
+        source: KastioSource,
+        width: Int,
+        height: Int,
+        fps: Int,
+        fill: Boolean,
+        panelWidth: Int,
+        panelHeight: Int,
+    ): Target {
         val format = MediaFormat.createVideoFormat(MIME, width, height).apply {
             setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
             setInteger(MediaFormat.KEY_BIT_RATE, START_BITRATE)
@@ -104,16 +151,11 @@ class VideoEncoder(val quality: Quality) {
             null
         }
         this.renderer = renderer
-        return requireNotNull(projection.createVirtualDisplay(
-            "kastio",
+        return Target(
+            renderer?.input ?: surface,
             renderer?.let { plan.captureWidth } ?: width,
             renderer?.let { plan.captureHeight } ?: height,
-            densityDpi,
-            DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
-            renderer?.input ?: surface,
-            null,
-            null,
-        )) { "virtual display was not created" }
+        )
     }
 
     fun requestKeyframe() = setParameter(MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME, 0)

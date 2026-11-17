@@ -57,6 +57,9 @@ class CastService : Service(), KastioSource.Listener {
     private var projection: MediaProjection? = null
     private var display: VirtualDisplay? = null
     private var video: VideoEncoder? = null
+    private var withAudio = false
+    /** The video size this phone advertised; a desktop sink follows rotation. */
+    private var advertised: Pair<Int, Int>? = null
     private var audio: AudioEncoder? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -103,13 +106,14 @@ class CastService : Service(), KastioSource.Listener {
             val withAudio = settings.audio && ContextCompat.checkSelfPermission(
                 this, Manifest.permission.RECORD_AUDIO,
             ) == PackageManager.PERMISSION_GRANTED
+            this.withAudio = withAudio
 
             val token = Pairing.newToken()
             val sessionId = Pairing.newSessionId()
             val source = KastioSource.listen(
                 KastioSource.Config(
                     deviceName = Build.MODEL.take(64),
-                    capabilitiesJson = capabilities(video, withAudio, frameSize(video.quality)),
+                    capabilitiesJson = capabilities(video, withAudio, frameSize(video.quality).also { advertised = it }),
                     token = token,
                     sessionId = sessionId,
                     port = advertise.port,
@@ -343,28 +347,61 @@ class CastService : Service(), KastioSource.Listener {
     }
 
     private fun startVideo(selectJson: String) {
-        val video = video ?: return
+        val old = video ?: return
         val source = source ?: return
         val projection = projection ?: return
-        if (display != null) return
         try {
             val tracks = JSONObject(selectJson).getJSONArray("tracks")
             val track = (0 until tracks.length()).map(tracks::getJSONObject).first { it.getString("kind") == "video" }
             val panel = getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY).mode
-            display = video.start(
-                source,
-                projection,
-                resources.displayMetrics.densityDpi,
-                track.getInt("width"),
-                track.getInt("height"),
-                track.getInt("fps"),
-                fill = fillsScreen(),
-                panelWidth = panel.physicalWidth,
-                panelHeight = panel.physicalHeight,
-            )
+            val existing = display
+            if (existing == null) {
+                display = old.start(
+                    source,
+                    projection,
+                    resources.displayMetrics.densityDpi,
+                    track.getInt("width"),
+                    track.getInt("height"),
+                    track.getInt("fps"),
+                    fill = fillsScreen(),
+                    panelWidth = panel.physicalWidth,
+                    panelHeight = panel.physicalHeight,
+                )
+            } else {
+                // A mid-cast select (rotation): a fresh encoder at the new size
+                // takes over the display, which sends CONFIG then KEY.
+                val next = VideoEncoder(old.quality)
+                next.attach(
+                    existing,
+                    source,
+                    resources.displayMetrics.densityDpi,
+                    track.getInt("width"),
+                    track.getInt("height"),
+                    track.getInt("fps"),
+                    fill = fillsScreen(),
+                    panelWidth = panel.physicalWidth,
+                    panelHeight = panel.physicalHeight,
+                )
+                video = next
+                old.stop()
+            }
         } catch (e: Exception) {
             Log.e(TAG, "cannot start video for select $selectJson", e)
             finishCast()
+        }
+    }
+
+    /** Rotation while casting to a desktop sink: renegotiate the new shape. */
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        val source = source ?: return
+        val video = video ?: return
+        if (state.value != CastState.STREAMING) return
+        val size = frameSize(video.quality)
+        if (size == advertised) return
+        if (source.reselect(capabilities(video, withAudio, size))) {
+            advertised = size
+            Log.i(TAG, "renegotiating for ${size.first}x${size.second}")
         }
     }
 
