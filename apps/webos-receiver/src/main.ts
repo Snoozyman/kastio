@@ -47,6 +47,55 @@ function parseParams(raw: unknown): LaunchParams | null {
   return p && typeof p.uri === "string" && typeof p.token === "string" ? { uri: p.uri, token: p.token } : null;
 }
 
+/**
+ * "Play this URL" mode: the phone shares a stream it found (HLS, DASH or
+ * MP4) and the TV fetches and plays it itself, at full quality, while the
+ * phone is free. Launch parameters `{"media": "https://..."}`.
+ */
+function mediaUrl(raw: unknown): string | null {
+  let value = raw;
+  if (typeof value === "string") {
+    try {
+      value = JSON.parse(value);
+    } catch {
+      return null;
+    }
+  }
+  const media = (value as { media?: unknown } | null)?.media;
+  return typeof media === "string" && /^https?:\/\//.test(media) ? media : null;
+}
+
+/** Remote keys while a shared stream plays. */
+const KEY_OK = 13;
+const KEY_LEFT = 37;
+const KEY_RIGHT = 39;
+const SEEK_S = 10;
+
+
+function playMedia(url: string): void {
+  info.hidden = true;
+  show("Loading the stream…");
+  video.onplaying = () => {
+    status.hidden = true;
+  };
+  video.onwaiting = () => show("Buffering…");
+  video.onerror = () => show(`This TV cannot play this stream (error ${video.error?.code ?? "?"}).`);
+  video.onended = () => closeApp(CLOSE_AFTER_BYE_MS);
+  video.src = url;
+  video.play().catch((e) => show(`Cannot start the stream: ${String(e)}`));
+}
+
+function mediaKey(keyCode: number): void {
+  if (keyCode === KEY_OK) {
+    if (video.paused) void video.play();
+    else video.pause();
+  } else if (keyCode === KEY_LEFT) {
+    video.currentTime = Math.max(0, video.currentTime - SEEK_S);
+  } else if (keyCode === KEY_RIGHT) {
+    video.currentTime += SEEK_S;
+  }
+}
+
 /** webOS passes launch parameters as JSON; a desktop browser can use ?uri=&token=. */
 function initialParams(): LaunchParams | null {
   const palm = (window as unknown as { PalmSystem?: PalmSystemLike }).PalmSystem;
@@ -143,6 +192,20 @@ function start(params: LaunchParams): void {
 }
 
 async function main(): Promise<void> {
+  const palm = (window as unknown as { PalmSystem?: PalmSystemLike }).PalmSystem;
+  const media = mediaUrl(palm?.launchParams) ?? mediaUrl({ media: new URLSearchParams(location.search).get("media") });
+  if (media) {
+    document.addEventListener("keydown", (e) => {
+      if (e.keyCode === KEY_BACK) closeApp(300);
+      else mediaKey(e.keyCode);
+    });
+    document.addEventListener("webOSRelaunch", (e) => {
+      const next = mediaUrl((e as CustomEvent).detail);
+      if (next) playMedia(next);
+    });
+    playMedia(media);
+    return;
+  }
   try {
     await loadCore(wasm);
   } catch (e) {
