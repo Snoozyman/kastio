@@ -58,7 +58,9 @@ class VideoEncoder(val quality: Quality) {
             setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, KEYFRAME_INTERVAL_S)
             setInteger(MediaFormat.KEY_MAX_B_FRAMES, 0)
             setInteger(MediaFormat.KEY_PRIORITY, 0)
-            setInteger(MediaFormat.KEY_PREPEND_HEADER_TO_SYNC_FRAMES, 1)
+            // No KEY_PREPEND_HEADER_TO_SYNC_FRAMES: encoders that lack it fail
+            // configure() (the emulator's c2.android.avc does), and send()
+            // already puts the parameter sets in front of every keyframe.
             // Keep frames coming on a still screen so the TV's buffer moves.
             setLong(MediaFormat.KEY_REPEAT_PREVIOUS_FRAME_AFTER, 100_000L)
             if (supportsHigh) {
