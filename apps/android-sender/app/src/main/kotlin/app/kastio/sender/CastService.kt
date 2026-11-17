@@ -47,6 +47,7 @@ class CastService : Service(), KastioSource.Listener {
     private val main = Handler(Looper.getMainLooper())
     private val scope = MainScope()
     private var launched: Launcher.Launched? = null
+    private var limitScheduled = false
     private var source: KastioSource? = null
     private var projection: MediaProjection? = null
     private var display: VirtualDisplay? = null
@@ -200,6 +201,7 @@ class CastService : Service(), KastioSource.Listener {
             }
         }
         launched = null
+        limitScheduled = false
         source?.stop()
         audio?.stop()
         audio = null
@@ -217,6 +219,49 @@ class CastService : Service(), KastioSource.Listener {
         stopSelf()
     }
 
+    /** Free casts end after [SessionLimit.FREE_SESSION]; the unlock is re-checked at each step. */
+    private fun scheduleLimit() {
+        if (limitScheduled) return
+        limitScheduled = true
+        val store = Store.get(this)
+        val limit = runBlocking { DebugOverrides.freeSession(this@CastService) }
+        for ((delay, step) in SessionLimit.schedule(store.unlocked.value, limit)) {
+            main.postDelayed({
+                if (store.unlocked.value || source == null) return@postDelayed
+                when (step) {
+                    SessionLimit.Step.WARN -> getSystemService(NotificationManager::class.java)
+                        .notify(NOTIFICATION_ID, notification(streaming = true, lastMinute = true))
+                    SessionLimit.Step.END -> {
+                        Log.i(TAG, "free session limit reached")
+                        notifyLimitReached()
+                        finishCast()
+                    }
+                }
+            }, delay.inWholeMilliseconds)
+        }
+    }
+
+    private fun notifyLimitReached() {
+        val nm = getSystemService(NotificationManager::class.java)
+        nm.createNotificationChannel(
+            NotificationChannel(CHANNEL_UNLOCK, getString(R.string.notification_channel_unlock), NotificationManager.IMPORTANCE_DEFAULT),
+        )
+        val open = PendingIntent.getActivity(
+            this, 0, Intent(this, SettingsActivity::class.java), PendingIntent.FLAG_IMMUTABLE,
+        )
+        val minutes = SessionLimit.FREE_SESSION.inWholeMinutes.toInt()
+        nm.notify(
+            LIMIT_NOTIFICATION_ID,
+            NotificationCompat.Builder(this, CHANNEL_UNLOCK)
+                .setSmallIcon(R.drawable.ic_tile)
+                .setContentTitle(getString(R.string.limit_title))
+                .setContentText(resources.getQuantityString(R.plurals.limit_text, minutes, minutes))
+                .setContentIntent(open)
+                .setAutoCancel(true)
+                .build(),
+        )
+    }
+
     // KastioSource.Listener, called on the session thread.
 
     override fun onState(state: Int) {
@@ -224,6 +269,7 @@ class CastService : Service(), KastioSource.Listener {
             KastioSource.STATE_STREAMING -> main.post {
                 Companion.state.value = CastState.STREAMING
                 getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification(streaming = true))
+                scheduleLimit()
             }
             KastioSource.STATE_CLOSED -> main.post(::finishCast)
         }
@@ -267,7 +313,7 @@ class CastService : Service(), KastioSource.Listener {
         Log.w(TAG, "session error $code: $message")
     }
 
-    private fun notification(streaming: Boolean): Notification {
+    private fun notification(streaming: Boolean, lastMinute: Boolean = false): Notification {
         val nm = getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(
             NotificationChannel(CHANNEL, getString(R.string.notification_channel), NotificationManager.IMPORTANCE_LOW),
@@ -278,7 +324,15 @@ class CastService : Service(), KastioSource.Listener {
         return NotificationCompat.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_tile)
             .setContentTitle(getString(R.string.app_name))
-            .setContentText(getString(if (streaming) R.string.notification_streaming else R.string.notification_waiting))
+            .setContentText(
+                getString(
+                    when {
+                        lastMinute -> R.string.notification_last_minute
+                        streaming -> R.string.notification_streaming
+                        else -> R.string.notification_waiting
+                    },
+                ),
+            )
             .setOngoing(true)
             .addAction(0, getString(R.string.notification_stop), stop)
             .build()
@@ -288,6 +342,8 @@ class CastService : Service(), KastioSource.Listener {
         private const val TAG = "Kastio"
         private const val CHANNEL = "cast"
         private const val NOTIFICATION_ID = 1
+        private const val LIMIT_NOTIFICATION_ID = 2
+        private const val CHANNEL_UNLOCK = "unlock"
         const val ACTION_START = "app.kastio.sender.START"
         const val ACTION_STOP = "app.kastio.sender.STOP"
         private const val EXTRA_RESULT_CODE = "result_code"

@@ -5,6 +5,8 @@ import android.content.Context
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.flow.first
 
 /**
@@ -18,6 +20,20 @@ object DebugOverrides {
 
     private val ADVERTISE_HOST = stringPreferencesKey("debug_advertise_host")
     private val LISTEN_PORT = intPreferencesKey("debug_listen_port")
+    private val LIMIT_SECONDS = intPreferencesKey("debug_limit_seconds")
+
+    /** The free session limit, shortened for tests; the real one otherwise. */
+    suspend fun freeSession(context: Context): Duration {
+        if (!BuildConfig.DEBUG) return SessionLimit.FREE_SESSION
+        val seconds = context.settingsStore.data.first()[LIMIT_SECONDS] ?: return SessionLimit.FREE_SESSION
+        return seconds.seconds
+    }
+
+    suspend fun setFreeSession(context: Context, seconds: Int) {
+        context.settingsStore.edit { prefs ->
+            if (seconds <= 0) prefs.remove(LIMIT_SECONDS) else prefs[LIMIT_SECONDS] = seconds
+        }
+    }
 
     /** The host to put in the connect URI instead of the phone's own, and the port to listen on. */
     data class Advertise(val host: String?, val port: Int)
