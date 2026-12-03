@@ -23,6 +23,7 @@ tasks:
   check     fmt, clippy and tests for the whole workspace, header and licence checks
   android   native libraries for all Android ABIs, the AAR and the debug APK
   webos     WebAssembly module plus the .ipk
+  tizen     WebAssembly module plus the unsigned Samsung .wgt in dist/
   webos-native  native receiver for webOS TVs plus its .ipk (needs the webOS toolchain)
   webos-repo <base-url> [--source-url URL] [--allow-http]
             both receivers plus a Homebrew Channel repository in dist/webos-repo,
@@ -46,6 +47,7 @@ fn main() -> ExitCode {
         Some("check") => check(),
         Some("android") => android(),
         Some("webos") => webos(),
+        Some("tizen") => tizen(),
         Some("webos-native") => webos_native(),
         Some("webos-repo") => webos_repo_task(&env::args().skip(2).collect::<Vec<_>>()),
         Some("macos") => macos::macos(),
@@ -311,7 +313,9 @@ fn webos_repo_task(args: &[String]) -> Result {
     Ok(())
 }
 
-fn webos() -> Result {
+/// Builds the WebAssembly core, checks it end to end and builds the web
+/// receiver's dependencies, returning the receiver's directory.
+fn web_receiver() -> Result<PathBuf> {
     let root = root();
     cargo(&[
         "build",
@@ -356,8 +360,23 @@ fn webos() -> Result {
     run(Command::new("npm")
         .args(["ci", "--no-audit", "--no-fund"])
         .current_dir(&app))?;
+    run(Command::new("npm").args(["test"]).current_dir(&app))?;
+    Ok(app)
+}
+
+/// Builds the web receiver and packages it for webOS.
+fn webos() -> Result {
+    let app = web_receiver()?;
     run(Command::new("npm")
         .args(["run", "package"])
+        .current_dir(&app))
+}
+
+/// Builds the web receiver and packages it, unsigned, for Samsung Tizen.
+fn tizen() -> Result {
+    let app = web_receiver()?;
+    run(Command::new("npm")
+        .args(["run", "package:tizen"])
         .current_dir(&app))
 }
 

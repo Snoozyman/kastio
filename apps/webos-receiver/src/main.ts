@@ -6,17 +6,14 @@
 
 import { CastSession, type LaunchParams, type SinkEvent, loadCore } from "../../../bindings/web/src/index";
 import wasm from "../../../bindings/web/pkg/kastio_wasm_bg.wasm";
+import { detect } from "./platform";
 import { Player } from "./player";
 
-/** webOS remote's Back key. */
-const KEY_BACK = 461;
 /** How long the end-of-cast message stays before the app closes. */
 const CLOSE_AFTER_BYE_MS = 1500;
 const CLOSE_AFTER_ERROR_MS = 6000;
 
-interface PalmSystemLike {
-  launchParams?: string;
-}
+const platform = detect();
 
 const status = document.getElementById("status") as HTMLElement;
 const info = document.getElementById("info") as HTMLElement;
@@ -96,15 +93,6 @@ function mediaKey(keyCode: number): void {
   }
 }
 
-/** webOS passes launch parameters as JSON; a desktop browser can use ?uri=&token=. */
-function initialParams(): LaunchParams | null {
-  const palm = (window as unknown as { PalmSystem?: PalmSystemLike }).PalmSystem;
-  const fromPalm = parseParams(palm?.launchParams);
-  if (fromPalm) return fromPalm;
-  const query = new URLSearchParams(location.search);
-  return parseParams({ uri: query.get("uri"), token: query.get("token") });
-}
-
 function capabilities() {
   const video = [];
   if (Player.supports('video/mp4; codecs="avc1.640028"')) {
@@ -121,7 +109,7 @@ function capabilities() {
 
 function closeApp(afterMs: number): void {
   if (closeTimer !== null) clearTimeout(closeTimer);
-  closeTimer = setTimeout(() => window.close(), afterMs);
+  closeTimer = setTimeout(() => platform.exit(), afterMs);
 }
 
 function describe(event: Extract<SinkEvent, { type: "closed" }>): string {
@@ -152,7 +140,7 @@ function start(params: LaunchParams): void {
   show("Connecting to your phone…");
   const p = new Player(video);
   player = p;
-  const s = new CastSession(params, { name: "LG TV", capabilities: capabilities() }, {
+  const s = new CastSession(params, { name: platform.name, capabilities: capabilities() }, {
     onEvent: (event) => {
       if (!current()) return;
       console.info("kastio event", JSON.stringify(event));
@@ -192,15 +180,14 @@ function start(params: LaunchParams): void {
 }
 
 async function main(): Promise<void> {
-  const palm = (window as unknown as { PalmSystem?: PalmSystemLike }).PalmSystem;
-  const media = mediaUrl(palm?.launchParams) ?? mediaUrl({ media: new URLSearchParams(location.search).get("media") });
+  const media = mediaUrl(platform.launchParams());
   if (media) {
     document.addEventListener("keydown", (e) => {
-      if (e.keyCode === KEY_BACK) closeApp(300);
+      if (platform.isBack(e.keyCode)) closeApp(300);
       else mediaKey(e.keyCode);
     });
-    document.addEventListener("webOSRelaunch", (e) => {
-      const next = mediaUrl((e as CustomEvent).detail);
+    platform.onRelaunch((raw) => {
+      const next = mediaUrl(raw);
       if (next) playMedia(next);
     });
     playMedia(media);
@@ -213,17 +200,17 @@ async function main(): Promise<void> {
     return;
   }
   document.addEventListener("keydown", (e) => {
-    if (e.keyCode === KEY_BACK) {
+    if (platform.isBack(e.keyCode)) {
       session?.close();
       closeApp(300);
     }
   });
   // A second cast while the app is open arrives as a relaunch.
-  document.addEventListener("webOSRelaunch", (e) => {
-    const params = parseParams((e as CustomEvent).detail);
+  platform.onRelaunch((raw) => {
+    const params = parseParams(raw);
     if (params) start(params);
   });
-  const params = initialParams();
+  const params = parseParams(platform.launchParams());
   if (params) {
     start(params);
   } else {

@@ -4,6 +4,7 @@
 bindings/web/pkg/
 bindings/android/jniLibs/
 apps/webos-receiver/build/
+apps/webos-receiver/build-tizen/
 *.ipk
 bindings/android/build/
 bindings/android/kastio/build/

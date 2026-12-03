@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- The Samsung Tizen manifest of the receiver; package-tizen.mjs fills in the version.
+     The application id is what senders launch: keep it in step with SAMSUNG_APP_ID. -->
+<widget xmlns="http://www.w3.org/ns/widgets" xmlns:tizen="http://tizen.org/ns/widgets" id="http://kastio.app/receiver" version="@VERSION@" viewmodes="maximized">
+  <tizen:application id="KastioRecv.Kastio" package="KastioRecv" required_version="6.5"/>
+  <name>Kastio</name>
+  <icon src="largeIcon.png"/>
+  <content src="index.html"/>
+  <!-- The phone or computer that casts, anywhere on the local network. -->
+  <access origin="*" subdomains="true"/>
+  <tizen:content-security-policy>default-src 'self'; script-src 'self' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; connect-src ws: wss: http: https:; media-src * blob:; img-src 'self' data:</tizen:content-security-policy>
+  <tizen:privilege name="http://tizen.org/privilege/internet"/>
+  <feature name="http://tizen.org/feature/screen.size.all"/>
+  <tizen:setting screen-orientation="landscape" context-menu="disable" background-support="disable" encryption="disable" install-location="auto" hwkey-event="enable"/>
+  <tizen:profile name="tv-samsung"/>
+</widget>

@@ -2,13 +2,15 @@
   "name": "kastio-webos-receiver",
   "version": "0.1.0",
   "private": true,
-  "description": "Kastio receiver app for LG webOS TV 22 and later",
+  "description": "Kastio receiver app for LG webOS TV 22 and Samsung Tizen 6.5 TVs and later",
   "license": "GPL-3.0-or-later",
   "type": "module",
   "scripts": {
     "typecheck": "tsc --noEmit",
+    "test": "node --test test/*.test.ts",
     "build": "npm run typecheck && node build.mjs",
-    "package": "npm run build && ares-package build --no-minify --outdir ../../dist"
+    "package": "npm run build && ares-package build --no-minify --outdir ../../dist",
+    "package:tizen": "npm run build && node package-tizen.mjs"
   },
   "devDependencies": {
     "@webos-tools/cli": "3.2.6",
