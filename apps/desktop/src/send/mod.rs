@@ -361,30 +361,29 @@ async fn follow(
     audio: &Sender<AudioControl>,
 ) -> Result {
     let mut video_track = None;
+    // The core refuses frames until the sink is ready, so the encoders start
+    // only once the session streams; a mid-session select applies at once.
+    let mut streaming = false;
+    let mut waiting: Option<kastio_proto::control::Select> = None;
     let mut report = tokio::time::interval(Duration::from_secs(10));
     let mut terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
         .map_err(|e| e.to_string())?;
     loop {
         tokio::select! {
             event = events.recv() => match event {
-                Some(Event::StateChanged(State::Streaming)) => eprintln!("cast: streaming"),
+                Some(Event::StateChanged(State::Streaming)) => {
+                    eprintln!("cast: streaming");
+                    streaming = true;
+                    if let Some(select) = waiting.take() {
+                        video_track = start_encoders(&select, video, audio);
+                    }
+                }
                 Some(Event::PeerHello { name }) => eprintln!("cast: {name} connected"),
                 Some(Event::Select(select)) => {
-                    for track in &select.tracks {
-                        match track {
-                            Track::Video(v) => {
-                                video_track = Some(v.id);
-                                // The thread is gone only if the cast is ending.
-                                let _ = video.send(VideoControl::Select {
-                                    settings: VideoSettings { width: v.width, height: v.height, fps: v.fps, bitrate: v.bitrate },
-                                    profile: v.profile.clone(),
-                                    track: v.id,
-                                });
-                            }
-                            Track::Audio(a) => {
-                                let _ = audio.send(AudioControl::Select { track: a.id, bitrate: a.bitrate });
-                            }
-                        }
+                    if streaming {
+                        video_track = start_encoders(&select, video, audio);
+                    } else {
+                        waiting = Some(select);
                     }
                 }
                 Some(Event::KeyframeRequest { track }) if Some(track) == video_track => {
@@ -415,6 +414,40 @@ async fn follow(
     source.close(Some("the desktop stopped casting".into()));
     tokio::time::sleep(BYE_GRACE).await;
     Ok(())
+}
+
+/// Hands a `select` to the encoder threads; returns the video track id.
+fn start_encoders(
+    select: &kastio_proto::control::Select,
+    video: &Sender<VideoControl>,
+    audio: &Sender<AudioControl>,
+) -> Option<u8> {
+    let mut video_track = None;
+    for track in &select.tracks {
+        // A thread is gone only if the cast is ending.
+        match track {
+            Track::Video(v) => {
+                video_track = Some(v.id);
+                let _ = video.send(VideoControl::Select {
+                    settings: VideoSettings {
+                        width: v.width,
+                        height: v.height,
+                        fps: v.fps,
+                        bitrate: v.bitrate,
+                    },
+                    profile: v.profile.clone(),
+                    track: v.id,
+                });
+            }
+            Track::Audio(a) => {
+                let _ = audio.send(AudioControl::Select {
+                    track: a.id,
+                    bitrate: a.bitrate,
+                });
+            }
+        }
+    }
+    video_track
 }
 
 fn send_all(source: &Handle, track: u8, encoded: Vec<Encoded>) {
@@ -502,17 +535,15 @@ fn video_loop(frames: &Receiver<ScreenFrame>, commands: &Receiver<VideoControl>,
 
 fn audio_loop(chunks: &Receiver<AudioChunk>, commands: &Receiver<AudioControl>, source: &Handle) {
     let mut encoder: Option<(AudioEncoder, u8)> = None;
+    // The sink cannot decode AAC frames without the config, and the core
+    // refuses them until it has gone out, so it is retried until accepted.
+    let mut config_sent = false;
     loop {
         match commands.try_recv() {
             Ok(AudioControl::Select { track, bitrate }) => match AudioEncoder::new(bitrate) {
                 Ok(e) => {
-                    let _ = source.send_frame(
-                        track,
-                        Flags::CONFIG,
-                        now().as_micros() as u64,
-                        &e.config(),
-                    );
                     encoder = Some((e, track));
+                    config_sent = false;
                 }
                 Err(e) => eprintln!("cast: no AAC encoder, casting without sound: {e}"),
             },
@@ -525,6 +556,16 @@ fn audio_loop(chunks: &Receiver<AudioChunk>, commands: &Receiver<AudioControl>, 
             Err(RecvTimeoutError::Disconnected) => return,
         };
         if let Some((e, track)) = encoder.as_mut() {
+            if !config_sent {
+                let pts = u64::try_from(now().as_micros()).unwrap_or(u64::MAX);
+                match source.send_frame(*track, Flags::CONFIG, pts, &e.config()) {
+                    Ok(()) => config_sent = true,
+                    Err(err) => {
+                        eprintln!("cast: sound config not sent yet: {err}");
+                        continue;
+                    }
+                }
+            }
             match e.encode(&chunk.samples, chunk.captured) {
                 Ok(encoded) => send_all(source, *track, encoded),
                 Err(err) => eprintln!("cast: AAC failed: {err}"),
