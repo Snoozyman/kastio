@@ -23,6 +23,7 @@ mod render;
 mod send;
 mod sync;
 mod tray;
+mod update;
 mod video;
 
 use std::process::ExitCode;

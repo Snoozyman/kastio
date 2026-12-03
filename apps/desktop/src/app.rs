@@ -16,9 +16,12 @@ use tokio::process::Command;
 use crate::ipc::{self, LevelName, PlayerEvent};
 use crate::send::saved::Saved;
 use crate::tray::{self, Action, Target, Tray};
+use crate::update;
 
 /// How often the tray menu is checked.
 const TRAY_POLL: Duration = Duration::from_millis(100);
+/// How often the app asks itself whether an update check is due.
+const UPDATE_TICK: Duration = Duration::from_secs(60 * 60);
 
 fn host_name() -> String {
     std::fs::read_to_string("/etc/hostname")
@@ -85,6 +88,74 @@ fn remember(change: impl FnOnce(&mut Saved)) {
     saved.store();
 }
 
+/// Carries out the tray choices that only change a setting or open a page,
+/// and hands the rest back.
+fn settle(tray: Option<&Tray>, action: Option<Action>) -> Option<Action> {
+    match action? {
+        Action::SetResolution(r) => remember(|s| s.resolution = Some(r.key().into())),
+        Action::SetFps(fps) => remember(|s| s.fps = Some(fps)),
+        Action::SetSound(sound) => remember(|s| s.sound = Some(sound.key().into())),
+        Action::SetMovePlaying(on) => remember(|s| s.move_playing = Some(on)),
+        Action::SetCheckUpdates(on) => {
+            remember(|s| {
+                s.check_updates = Some(on);
+                // Turned back on, it checks at the next chance.
+                s.update_checked = None;
+                s.latest_release = None;
+            });
+            if let (false, Some(t)) = (on, tray) {
+                t.set_update(None);
+            }
+        }
+        Action::OpenPage(page) => open_page(&page),
+        other => return Some(other),
+    }
+    None
+}
+
+/// Opens `url` in the default browser.
+fn open_page(url: &str) {
+    let opener = if cfg!(target_os = "macos") {
+        "open"
+    } else {
+        "xdg-open"
+    };
+    if let Err(e) = std::process::Command::new(opener)
+        .arg(url)
+        .stdin(Stdio::null())
+        .spawn()
+    {
+        eprintln!("kastio: cannot open {url}: {e}");
+    }
+}
+
+/// The update to offer, if `latest` is newer than this app: its version and
+/// release page.
+fn offer(latest: Option<&str>) -> Option<(String, String)> {
+    let latest = update::Version::parse(latest?)?;
+    (latest > update::Version::current())
+        .then(|| (latest.to_string(), update::release_page(latest)))
+}
+
+/// Starts an update check in the background when one is due.
+fn check_for_update(found: &tokio::sync::mpsc::UnboundedSender<update::Version>) {
+    let saved = Saved::load();
+    let now = update::now();
+    if !saved.check_updates() || !update::due(saved.update_checked, now) {
+        return;
+    }
+    remember(|s| s.update_checked = Some(now));
+    let found = found.clone();
+    tokio::spawn(async move {
+        match update::latest().await {
+            Ok(latest) => {
+                let _ = found.send(latest);
+            }
+            Err(e) => eprintln!("kastio: update check failed: {e}"),
+        }
+    });
+}
+
 /// Runs `kastio cast --tv ID` and follows it until it exits. End cast and
 /// Quit send SIGTERM, so it says bye and switches the TV back.
 async fn cast_screen(
@@ -121,17 +192,13 @@ async fn cast_screen(
                 terminate(&child);
                 next = Next::Quit;
             }
-            _ = poll.tick() => match tray.and_then(Tray::poll) {
+            _ = poll.tick() => match settle(tray, tray.and_then(Tray::poll)) {
                 Some(Action::EndCast) => terminate(&child),
                 Some(Action::Quit) => {
                     terminate(&child);
                     next = Next::Quit;
                 }
-                Some(Action::SetResolution(r)) => remember(|s| s.resolution = Some(r.key().into())),
-                Some(Action::SetFps(fps)) => remember(|s| s.fps = Some(fps)),
-                Some(Action::SetSound(sound)) => remember(|s| s.sound = Some(sound.key().into())),
-                Some(Action::SetMovePlaying(on)) => remember(|s| s.move_playing = Some(on)),
-                Some(Action::CastTo(_)) | None => {}
+                Some(_) | None => {}
             },
         }
     };
@@ -162,13 +229,18 @@ pub fn run(name: Option<String>) -> ExitCode {
     };
     // Without a tray (a desktop without one) the app still works from a terminal.
     let saved = Saved::load();
-    let choices = (
-        saved.resolution(),
-        saved.fps(),
-        saved.sound(),
-        saved.move_playing(),
-    );
+    let choices = tray::Choices {
+        resolution: saved.resolution(),
+        fps: saved.fps(),
+        sound: saved.sound(),
+        move_playing: saved.move_playing(),
+        check_updates: saved.check_updates(),
+    };
     tray::with_tray("Starting", choices, move |tray| {
+        if let Some(t) = tray {
+            // A release found by an earlier check, until the next one runs.
+            t.set_update(offer(saved.latest_release.as_deref()));
+        }
         run_discoverable(&runtime, tray, &identity, &name)
     })
 }
@@ -184,6 +256,10 @@ fn run_discoverable(
         let mut poll = tokio::time::interval(TRAY_POLL);
         let (found_tx, mut found) = tokio::sync::mpsc::unbounded_channel();
         let mut search = tokio::time::interval(SEARCH_EVERY);
+        // Whether a check is due is decided from the saved time, so a
+        // restart does not check again.
+        let mut update_tick = tokio::time::interval(UPDATE_TICK);
+        let (update_tx, mut update_found) = tokio::sync::mpsc::unbounded_channel();
         loop {
             let announcer = match Announcer::bind(identity.clone(), SSDP_PORT).await {
                 Ok(a) => a,
@@ -217,14 +293,21 @@ fn run_discoverable(
                             t.set_targets(&targets(&devices, &identity.uuid));
                         }
                     }
-                    _ = poll.tick() => match tray.and_then(Tray::poll) {
+                    _ = update_tick.tick() => check_for_update(&update_tx),
+                    Some(latest) = update_found.recv() => {
+                        remember(|s| s.latest_release = Some(latest.to_string()));
+                        let update = offer(Some(&latest.to_string()));
+                        if let Some((version, page)) = &update {
+                            eprintln!("kastio: version {version} is available: {page}");
+                        }
+                        if let Some(t) = tray {
+                            t.set_update(update);
+                        }
+                    }
+                    _ = poll.tick() => match settle(tray, tray.and_then(Tray::poll)) {
                         Some(Action::Quit) => return ExitCode::SUCCESS,
                         Some(Action::CastTo(id)) => break Start::Screen(id),
-                        Some(Action::SetResolution(r)) => remember(|s| s.resolution = Some(r.key().into())),
-                        Some(Action::SetFps(fps)) => remember(|s| s.fps = Some(fps)),
-                        Some(Action::SetSound(sound)) => remember(|s| s.sound = Some(sound.key().into())),
-                        Some(Action::SetMovePlaying(on)) => remember(|s| s.move_playing = Some(on)),
-                        Some(Action::EndCast) | None => {}
+                        Some(_) | None => {}
                     },
                 }
             };
@@ -304,7 +387,7 @@ async fn play(
                 let _ = stdin.write_all(format!("{}\n", ipc::END).as_bytes()).await;
                 next = Next::Quit;
             }
-            _ = poll.tick() => match tray.and_then(Tray::poll) {
+            _ = poll.tick() => match settle(tray, tray.and_then(Tray::poll)) {
                 Some(Action::EndCast) => {
                     let _ = stdin.write_all(format!("{}\n", ipc::END).as_bytes()).await;
                 }
@@ -312,12 +395,8 @@ async fn play(
                     let _ = stdin.write_all(format!("{}\n", ipc::END).as_bytes()).await;
                     next = Next::Quit;
                 }
-                // Disabled while a cast runs.
-                Some(Action::SetResolution(r)) => remember(|s| s.resolution = Some(r.key().into())),
-                Some(Action::SetFps(fps)) => remember(|s| s.fps = Some(fps)),
-                Some(Action::SetSound(sound)) => remember(|s| s.sound = Some(sound.key().into())),
-                Some(Action::SetMovePlaying(on)) => remember(|s| s.move_playing = Some(on)),
-                Some(Action::CastTo(_)) | None => {}
+                // Casting the screen is disabled while a cast runs.
+                Some(_) | None => {}
             },
         }
     }
@@ -341,6 +420,18 @@ mod tests {
             host: std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
             location: String::new(),
         }
+    }
+
+    #[test]
+    fn only_a_newer_release_is_offered() {
+        let current = update::Version::current();
+        assert_eq!(offer(Some(&current.to_string())), None);
+        assert_eq!(offer(Some("0.0.1")), None);
+        assert_eq!(offer(Some("not a version")), None);
+        assert_eq!(offer(None), None);
+        let (version, page) = offer(Some("99.0.0")).unwrap_or_default();
+        assert_eq!(version, "99.0.0");
+        assert!(page.ends_with("/releases/tag/v99.0.0"), "{page}");
     }
 
     #[test]

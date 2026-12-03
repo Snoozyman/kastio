@@ -46,6 +46,15 @@ pub struct Saved {
     /// Whether apps already playing move to the cast's output device.
     #[serde(default)]
     pub move_playing: Option<bool>,
+    /// Whether to look for a newer release once a day.
+    #[serde(default)]
+    pub check_updates: Option<bool>,
+    /// When the last update check ran, in Unix seconds.
+    #[serde(default)]
+    pub update_checked: Option<u64>,
+    /// The latest release that check found.
+    #[serde(default)]
+    pub latest_release: Option<String>,
 }
 
 fn path() -> Option<PathBuf> {
@@ -87,6 +96,12 @@ impl Saved {
     #[must_use]
     pub fn move_playing(&self) -> bool {
         self.move_playing.unwrap_or(true)
+    }
+
+    /// Whether to look for updates; on unless turned off.
+    #[must_use]
+    pub fn check_updates(&self) -> bool {
+        self.check_updates.unwrap_or(true)
     }
 
     /// What was saved, or nothing if the file is missing or unreadable.

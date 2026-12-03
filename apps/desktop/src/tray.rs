@@ -42,6 +42,10 @@ pub enum Action {
     SetSound(Sound),
     /// Whether apps already playing move to the cast's output, from the next cast on.
     SetMovePlaying(bool),
+    /// Whether to look for a newer release once a day.
+    SetCheckUpdates(bool),
+    /// Open this web page (the newer release).
+    OpenPage(String),
     EndCast,
     Quit,
 }
@@ -70,10 +74,20 @@ pub struct TrayMenu {
     sounds: Vec<(CheckMenuItem, Sound)>,
     move_playing: CheckMenuItem,
     end: MenuItem,
+    /// The app's version, or the newer one to update to; made at the start
+    /// and retitled, since adding entries to an open menu closes it on macOS.
+    version: MenuItem,
+    /// The release page "Update to …" opens, once a newer release is found.
+    update_page: RefCell<Option<String>>,
+    check_updates: CheckMenuItem,
     quit: MenuItem,
 }
 
 const SEARCHING: &str = "Searching for TVs…";
+
+fn version_text() -> String {
+    format!("Kastio {}", env!("CARGO_PKG_VERSION"))
+}
 
 impl TrayMenu {
     /// Shows the icon with `status` as its first menu line.
@@ -83,7 +97,13 @@ impl TrayMenu {
     /// Returns a message if the desktop has no tray.
     pub fn new(
         status: &str,
-        (resolution, fps, sound, move_playing): Choices,
+        Choices {
+            resolution,
+            fps,
+            sound,
+            move_playing,
+            check_updates,
+        }: Choices,
     ) -> Result<Self, String> {
         let status_item = MenuItem::new(status, false, None);
         let cast_to = Submenu::new("Cast screen to", true);
@@ -129,6 +149,8 @@ impl TrayMenu {
             .append_items(&[&PredefinedMenuItem::separator(), &move_playing])
             .map_err(|e| e.to_string())?;
         let end = MenuItem::new("End cast", false, None);
+        let version = MenuItem::new(version_text(), false, None);
+        let check_updates = CheckMenuItem::new("Check for updates", true, check_updates, None);
         let quit = MenuItem::new("Quit Kastio", true, None);
         let menu = Menu::new();
         for item in [
@@ -139,6 +161,9 @@ impl TrayMenu {
             &fps_menu,
             &sound_menu,
             &end,
+            &PredefinedMenuItem::separator(),
+            &version,
+            &check_updates,
             &quit,
         ] {
             menu.append(item).map_err(|e| e.to_string())?;
@@ -167,8 +192,21 @@ impl TrayMenu {
             devices: RefCell::new(Vec::new()),
             shown: RefCell::new(Vec::new()),
             end,
+            version,
+            update_page: RefCell::new(None),
+            check_updates,
             quit,
         })
+    }
+
+    /// Offers the update to `newer`, opening `page`; `None` takes the offer back.
+    pub fn set_update(&self, update: Option<(String, String)>) {
+        match &update {
+            Some((newer, _)) => self.version.set_text(format!("Update to Kastio {newer}…")),
+            None => self.version.set_text(version_text()),
+        }
+        self.version.set_enabled(update.is_some());
+        *self.update_page.borrow_mut() = update.map(|(_, page)| page);
     }
 
     pub fn set_status(&self, text: &str) {
@@ -250,14 +288,29 @@ impl TrayMenu {
                 // The toolkit has already toggled the check mark.
                 return Some(Action::SetMovePlaying(self.move_playing.is_checked()));
             }
+            if event.id == *self.check_updates.id() {
+                return Some(Action::SetCheckUpdates(self.check_updates.is_checked()));
+            }
+            if event.id == *self.version.id() {
+                if let Some(page) = self.update_page.borrow().clone() {
+                    return Some(Action::OpenPage(page));
+                }
+            }
         }
         None
     }
 }
 
-/// The saved choices the menu starts with: resolution, fps, sound and
-/// whether playing apps move.
-pub type Choices = (Resolution, u32, Sound, bool);
+/// The saved choices the menu starts with.
+#[derive(Debug, Clone, Copy)]
+pub struct Choices {
+    pub resolution: Resolution,
+    pub fps: u32,
+    pub sound: Sound,
+    /// Whether apps already playing move to the cast's output.
+    pub move_playing: bool,
+    pub check_updates: bool,
+}
 
 /// Elsewhere the tray lives on the app's own thread: KSNI serves D-Bus from
 /// a thread of its own.
@@ -308,6 +361,8 @@ mod macos {
         Status(String),
         Casting(bool),
         Targets(Vec<Target>),
+        /// A newer version and its release page, or none.
+        Offer(Option<(String, String)>),
         /// The app has finished; the event loop ends.
         Exit,
     }
@@ -329,6 +384,10 @@ mod macos {
 
         pub fn set_targets(&self, targets: &[Target]) {
             let _ = self.proxy.send_event(Update::Targets(targets.to_vec()));
+        }
+
+        pub fn set_update(&self, update: Option<(String, String)>) {
+            let _ = self.proxy.send_event(Update::Offer(update));
         }
 
         /// The next menu choice, if any.
@@ -377,6 +436,7 @@ mod macos {
                 Update::Status(text) => menu.set_status(&text),
                 Update::Casting(casting) => menu.set_casting(casting),
                 Update::Targets(targets) => menu.set_targets(&targets),
+                Update::Offer(update) => menu.set_update(update),
                 Update::Exit => event_loop.exit(),
             }
         }
