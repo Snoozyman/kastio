@@ -1,0 +1,204 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kastio</title>
+<meta name="description" content="Cast your phone or desktop screen and sound to an LG webOS TV. Free software, no account, no cloud.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 108 108'%3E%3Crect width='108' height='108' rx='24' fill='%231A9E8F'/%3E%3Cg transform='translate(18 18) scale(3)' fill='%23fff'%3E%3Cpath d='M3,5h18v11h-6v-2h4V7H5v7h4v2H3z'/%3E%3Cpath d='M12,10l4,4h-3v5h-2v-5H8z'/%3E%3C/g%3E%3C/svg%3E">
+<style>
+:root {
+  --bg: #f6f7f5;
+  --surface: #ffffff;
+  --text: #16201e;
+  --muted: #56635f;
+  --line: #dde3e0;
+  --accent: #1a9e8f;
+  --accent-text: #0d6e63;
+  --on-accent: #ffffff;
+  --code: #eef2f0;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0f1514;
+    --surface: #162020;
+    --text: #e6ecea;
+    --muted: #9aa8a4;
+    --line: #263432;
+    --accent: #22b5a4;
+    --accent-text: #5fd6c7;
+    --on-accent: #06201d;
+    --code: #1d2928;
+    color-scheme: dark;
+  }
+}
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font: 17px/1.6 system-ui, -apple-system, "Segoe UI", Roboto, Ubuntu, sans-serif;
+}
+.wrap { max-width: 980px; margin: 0 auto; padding: 0 16px; }
+a { color: var(--accent-text); }
+header { padding: 56px 0 40px; }
+.brand { display: flex; align-items: center; gap: 14px; margin-bottom: 28px; }
+.brand svg { width: 44px; height: 44px; border-radius: 11px; flex: none; }
+.brand span { font-weight: 700; font-size: 22px; letter-spacing: -0.01em; }
+h1 {
+  font-size: clamp(32px, 6vw, 52px);
+  line-height: 1.1;
+  letter-spacing: -0.025em;
+  margin: 0 0 18px;
+  max-width: 16ch;
+}
+.lead { font-size: 19px; color: var(--muted); max-width: 58ch; margin: 0 0 28px; }
+.actions { display: flex; flex-wrap: wrap; gap: 12px; }
+.button {
+  display: inline-block;
+  padding: 12px 20px;
+  border-radius: 10px;
+  font-weight: 600;
+  text-decoration: none;
+  border: 1px solid var(--line);
+  color: var(--text);
+  background: var(--surface);
+}
+.button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.button:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+section { padding: 40px 0; border-top: 1px solid var(--line); }
+h2 { font-size: 26px; letter-spacing: -0.015em; margin: 0 0 8px; }
+.sub { color: var(--muted); margin: 0 0 24px; max-width: 60ch; }
+.grid { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(270px, 1fr)); }
+.card {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 20px 22px;
+}
+.card h3 { margin: 0 0 4px; font-size: 18px; }
+.card .req { color: var(--muted); font-size: 15px; margin: 0 0 12px; }
+.card ol, .card ul { margin: 0; padding-left: 20px; }
+.card li + li { margin-top: 6px; }
+.tag {
+  display: inline-block;
+  font-size: 12px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  padding: 2px 8px;
+  border-radius: 99px;
+  background: var(--code);
+  color: var(--muted);
+  vertical-align: 2px;
+  margin-left: 6px;
+}
+code {
+  font: 14px/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  background: var(--code);
+  padding: 2px 6px;
+  border-radius: 6px;
+  overflow-wrap: anywhere;
+}
+.facts { display: grid; gap: 16px 32px; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); margin: 0; }
+.facts dt { font-weight: 650; }
+.facts dd { margin: 2px 0 0; color: var(--muted); }
+footer { padding: 32px 0 48px; border-top: 1px solid var(--line); color: var(--muted); font-size: 15px; }
+footer p { margin: 0 0 6px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="brand">
+      <svg viewBox="0 0 108 108" aria-hidden="true"><rect width="108" height="108" fill="#1A9E8F"/><g transform="translate(18 18) scale(3)" fill="#fff"><path d="M3,5h18v11h-6v-2h4V7H5v7h4v2H3z"/><path d="M12,10l4,4h-3v5h-2v-5H8z"/></g></svg>
+      <span>Kastio</span>
+    </div>
+    <h1>Your screen and sound on the TV.</h1>
+    <p class="lead">Kastio casts an Android phone, a Linux desktop or a Mac to an LG webOS TV over your Wi-Fi. No account, no cloud, nothing leaves your network. Free software.</p>
+    <div class="actions">
+      <a class="button primary" href="https://github.com/Snoozyman/kastio/releases/latest">Download the latest release</a>
+      <a class="button" href="https://github.com/Snoozyman/kastio">Source on GitHub</a>
+    </div>
+  </header>
+
+  <section>
+    <h2>How it works</h2>
+    <p class="sub">Install a receiver on the TV once. After that, casting is one tap.</p>
+    <dl class="facts">
+      <div><dt>Tap to cast</dt><dd>On Android, a Quick Settings tile, a home-screen widget or "Play on TV" from the share menu. On the desktop, the tray or menu-bar icon.</dd></div>
+      <div><dt>The TV opens by itself</dt><dd>The sender finds the TV on the network and starts the receiver. The first time, the TV asks you to allow it.</dd></div>
+      <div><dt>Low latency</dt><dd>The native receiver plays through the TV's hardware decoder, about a tenth of a second behind. The web receiver runs on every supported TV, about a second behind.</dd></div>
+      <div><dt>Sound too</dt><dd>Screen and sound go together. On Linux the TV appears as a sound output, so you choose which apps play on it.</dd></div>
+    </dl>
+  </section>
+
+  <section>
+    <h2>On the TV</h2>
+    <p class="sub">The receivers install through the webOS Homebrew Channel or LG's Developer Mode. They are not in the LG Content Store.</p>
+    <div class="grid">
+      <div class="card">
+        <h3>LG webOS TV</h3>
+        <p class="req">webOS 22 (2022 models) and later</p>
+        <ol>
+          <li>In Homebrew Channel, open Settings and add the repository <code>https://snoozyman.github.io/kastio/apps.json</code>.</li>
+          <li>Install <strong>Kastio receiver</strong>, and on a rooted TV also <strong>Kastio receiver (native)</strong> for the lowest latency. The phone uses the native one when it is there.</li>
+          <li>Without Homebrew Channel, install the <code>.ipk</code> from the release with LG's Developer Mode app.</li>
+        </ol>
+      </div>
+      <div class="card">
+        <h3>Samsung TV <span class="tag">Experimental</span></h3>
+        <p class="req">Tizen 6.5 (2022 models) and later</p>
+        <ol>
+          <li>Put the TV in Developer Mode.</li>
+          <li>Install <code>Kastio-…-tizen.wgt</code> from the release with Tizen Studio or a tool such as Apps2Samsung, which signs it for your TV.</li>
+          <li>Not yet tested on a real Samsung TV, and the phone and desktop cannot start it yet. Reports are welcome.</li>
+        </ol>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <h2>Senders</h2>
+    <p class="sub">Every file is on the <a href="https://github.com/Snoozyman/kastio/releases/latest">latest release</a> page. The apps check that page once a day and tell you when there is a newer version. You can turn this off.</p>
+    <div class="grid">
+      <div class="card">
+        <h3>Android</h3>
+        <p class="req">Android 10 and later</p>
+        <ul>
+          <li>Install <code>Kastio-…-android.apk</code> and allow installing from your browser when asked.</li>
+          <li>Add the Kastio tile to Quick Settings from the app's settings.</li>
+          <li>Apps that block capture play without sound, and protected video shows black.</li>
+        </ul>
+      </div>
+      <div class="card">
+        <h3>Linux</h3>
+        <p class="req">x86-64 with PipeWire and FFmpeg, built on Ubuntu 24.04</p>
+        <ul>
+          <li>Unpack <code>kastio-…-linux-x86_64.tar.gz</code> and run <code>kastio</code>.</li>
+          <li>It sits in the tray, casts the screen to a TV and also receives a cast from the phone in a window.</li>
+          <li>The desktop asks once which screen to share.</li>
+        </ul>
+      </div>
+      <div class="card">
+        <h3>macOS</h3>
+        <p class="req">Apple silicon</p>
+        <ul>
+          <li>Open <code>Kastio-….dmg</code> and drag Kastio to Applications.</li>
+          <li>It is not notarised: the first time, right-click it and choose Open, or allow it in System Settings → Privacy &amp; Security.</li>
+          <li>Allow Screen Recording when asked. After an update macOS may ask again.</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <footer>
+    <p>Kastio is free software. The apps are under the GNU GPL v3 or later; the protocol and core libraries are under MIT or Apache-2.0.</p>
+    <p>The name Kastio and its icon are trademarks and are not covered by these licences. LG, webOS, Samsung and Tizen are trademarks of their owners; Kastio is not affiliated with them.</p>
+  </footer>
+</div>
+</body>
+</html>

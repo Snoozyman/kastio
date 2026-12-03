@@ -108,6 +108,8 @@ jobs:
       # Both webOS receivers and the Homebrew Channel repository.
       - run: cargo xtask webos-repo "$PAGES_URL" --source-url "https://github.com/${{ github.repository }}"
       - run: cargo xtask tizen
+      # The homepage sits next to the Homebrew Channel repository.
+      - run: cp -R site/. dist/webos-repo/
       - uses: actions/upload-artifact@v4
         with:
           name: tv
@@ -157,7 +159,7 @@ jobs:
     needs: version
     # Apple silicon, with Homebrew in /opt/homebrew as `cargo xtask macos`
     # expects.
-    runs-on: macos-14
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
       - run: rustup toolchain install stable --profile minimal
