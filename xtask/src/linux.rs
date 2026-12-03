@@ -72,10 +72,10 @@ pub fn linux() -> Result {
     fs::create_dir_all(&lib)?;
 
     let kastio = bundle.join("kastio");
-    fs::copy(&binary, &kastio)?;
+    copy_writable(&binary, &kastio)?;
     for (soname, path) in bundled_libraries(&binary)? {
         let to = lib.join(&soname);
-        fs::copy(&path, &to)?;
+        copy_writable(&path, &to)?;
         // The libraries find each other in their own folder.
         run(Command::new("patchelf")
             .args(["--set-rpath", "$ORIGIN"])
@@ -86,6 +86,10 @@ pub fn linux() -> Result {
         .arg(&kastio))?;
     let apps = root().join("apps");
     fs::copy(apps.join("LICENSE"), bundle.join("LICENSE"))?;
+    // The protocol and core libraries' licences, and the name and icon terms.
+    for file in ["LICENSE-MIT", "LICENSE-APACHE", "TRADEMARKS.md"] {
+        fs::copy(root().join(file), bundle.join(file))?;
+    }
     fs::copy(
         apps.join("desktop/linux/kastio.desktop"),
         bundle.join("kastio.desktop"),
@@ -170,11 +174,24 @@ fn parse_ldd(listing: &str) -> Result<Vec<(String, PathBuf)>> {
         if path == "not found" {
             return Err(format!("{soname} is not found").into());
         }
+        // Some distributions list the loader by path (`/usr/lib64/ld-…`).
+        let soname = soname.rsplit('/').next().unwrap_or(soname);
         if !path.is_empty() {
             libraries.push((soname.to_owned(), PathBuf::from(path)));
         }
     }
     Ok(libraries)
+}
+
+/// Copies `from` to `to` with owner write permission, for `patchelf`; an
+/// error names the file.
+fn copy_writable(from: &Path, to: &Path) -> Result {
+    use std::os::unix::fs::PermissionsExt;
+    fs::copy(from, to).map_err(|e| format!("cannot copy {}: {e}", from.display()))?;
+    let mut perms = fs::metadata(to)?.permissions();
+    perms.set_mode(perms.mode() | 0o200);
+    fs::set_permissions(to, perms)?;
+    Ok(())
 }
 
 fn is_system(soname: &str) -> bool {
@@ -215,6 +232,15 @@ mod tests {
             pairs[0].1,
             PathBuf::from("/opt/ffmpeg/lib/libavcodec.so.62")
         );
+    }
+
+    #[test]
+    fn a_loader_listed_by_path_is_named_by_its_file() {
+        let arch = "\t/usr/lib64/ld-linux-x86-64.so.2 => /usr/lib/ld-linux-x86-64.so.2 (0x7f)\n";
+        let pairs = parse_ldd(arch).unwrap_or_default();
+        assert_eq!(pairs.len(), 1);
+        assert_eq!(pairs[0].0, "ld-linux-x86-64.so.2");
+        assert!(is_system(&pairs[0].0));
     }
 
     #[test]
