@@ -99,8 +99,11 @@ pub enum CaptureError {
 pub struct Capture {
     video: Option<Receiver<ScreenFrame>>,
     audio: Option<Receiver<AudioChunk>>,
-    /// The size the portal reports for the shared screen, if it does.
-    pub size: Option<(u32, u32)>,
+    /// The size the portal reports for the shared screen, if it does; with
+    /// display scaling it may be the logical size, so PipeWire's is preferred.
+    portal_size: Option<(u32, u32)>,
+    /// Each picture size PipeWire negotiates.
+    negotiated: Receiver<(u32, u32)>,
     /// A token that shares the same screen next time without the dialog.
     pub restore_token: Option<String>,
     stop: pw::channel::Sender<()>,
@@ -119,6 +122,12 @@ impl Capture {
     /// Sound from the default output. Handed out once.
     pub fn take_audio(&mut self) -> Option<Receiver<AudioChunk>> {
         self.audio.take()
+    }
+
+    /// The real size of the shared screen in pixels: the first size PipeWire
+    /// negotiates, waiting up to `wait` for it, else what the portal said.
+    pub fn screen_size(&self, wait: Duration) -> Option<(u32, u32)> {
+        self.negotiated.recv_timeout(wait).ok().or(self.portal_size)
     }
 }
 
@@ -157,13 +166,14 @@ pub async fn start(restore_token: Option<&str>) -> Result<Capture, CaptureError>
     let fd = proxy.open_pipe_wire_remote(&session).await?;
 
     let (video_tx, video) = sync_channel(VIDEO_QUEUE);
+    let (size_tx, negotiated) = std::sync::mpsc::channel();
     let (audio_tx, audio) = sync_channel(AUDIO_QUEUE);
     let (stop, stop_rx) = pw::channel::channel();
     let (started_tx, started) = std::sync::mpsc::channel();
     let thread = std::thread::Builder::new()
         .name("kastio-capture".into())
         .spawn(move || {
-            let result = run_loop(fd, node, video_tx, audio_tx, stop_rx, &started_tx);
+            let result = run_loop(fd, node, video_tx, audio_tx, &size_tx, stop_rx, &started_tx);
             if let Err(e) = result {
                 // The receiver only waits for the first message.
                 let _ = started_tx.send(Err(e));
@@ -178,7 +188,8 @@ pub async fn start(restore_token: Option<&str>) -> Result<Capture, CaptureError>
     Ok(Capture {
         video: Some(video),
         audio: Some(audio),
-        size,
+        portal_size: size,
+        negotiated,
         restore_token,
         stop,
         thread: Some(thread),
@@ -294,6 +305,7 @@ fn run_loop(
     node: u32,
     video_tx: SyncSender<ScreenFrame>,
     audio_tx: SyncSender<AudioChunk>,
+    size_tx: &std::sync::mpsc::Sender<(u32, u32)>,
     stop: pw::channel::Receiver<()>,
     started: &std::sync::mpsc::Sender<Result<(), String>>,
 ) -> Result<(), String> {
@@ -317,9 +329,10 @@ fn run_loop(
         },
     )
     .map_err(text)?;
+    let size_tx = size_tx.clone();
     let _screen_listener = screen
         .add_local_listener_with_user_data(VideoState::default())
-        .param_changed(|_, state, id, param| {
+        .param_changed(move |_, state, id, param| {
             let Some(param) = param else { return };
             if id != spa::param::ParamType::Format.as_raw() {
                 return;
@@ -329,6 +342,8 @@ fn run_loop(
                 return;
             }
             state.size = (info.size().width, info.size().height);
+            // Nobody listens once the cast has its size; that is fine.
+            let _ = size_tx.send(state.size);
             state.format = PixelFormat::from_spa(info.format());
             eprintln!(
                 "capture: screen is {}x{} {:?}",

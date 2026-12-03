@@ -44,6 +44,8 @@ const SCAN: Duration = Duration::from_secs(3);
 const USAGE: &str =
     "usage: kastio cast [--tv NAME] [--resolution 720p|1080p|1440p|4k] [--fps 30|60] [--list]";
 const AUDIO_BITRATE: u32 = 128_000;
+/// How long the cast waits for PipeWire to report the screen's real size.
+const SIZE_WAIT: Duration = Duration::from_secs(2);
 const TARGET_DELAY_MS: u64 = 40;
 /// A still screen sends no frames; the last one is sent again this often.
 const REPEAT: Duration = Duration::from_millis(500);
@@ -298,11 +300,12 @@ async fn cast(args: Args) -> Result {
     saved.last = Some(device.id.clone());
     saved.store();
 
+    let screen = capture.screen_size(SIZE_WAIT);
     let resolution = args.resolution.unwrap_or_else(|| saved.resolution());
     let fps = args.fps.unwrap_or_else(|| saved.fps());
     let frame = match device.kind {
-        DeviceKind::LgTv => tv_frame(resolution, capture.size),
-        DeviceKind::KastioSink => sink_frame(resolution, capture.size),
+        DeviceKind::LgTv => tv_frame(resolution, screen),
+        DeviceKind::KastioSink => sink_frame(resolution, screen),
     };
     let bitrate = bitrate_limits(frame, fps);
     eprintln!(
@@ -310,7 +313,7 @@ async fn cast(args: Args) -> Result {
         frame.0,
         frame.1,
         resolution.key(),
-        capture.size,
+        screen,
         bitrate.max / 1000
     );
     let session = random_session_id().map_err(|e| e.to_string())?;
