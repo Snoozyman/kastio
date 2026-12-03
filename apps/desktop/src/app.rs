@@ -23,6 +23,14 @@ const TRAY_POLL: Duration = Duration::from_millis(100);
 fn host_name() -> String {
     std::fs::read_to_string("/etc/hostname")
         .ok()
+        // macOS has no /etc/hostname; its node name ends in ".local".
+        .or_else(|| {
+            let node = rustix::system::uname()
+                .nodename()
+                .to_string_lossy()
+                .into_owned();
+            Some(node.trim_end_matches(".local").to_owned())
+        })
         .or_else(|| std::env::var("HOSTNAME").ok())
         .or_else(|| std::env::var("COMPUTERNAME").ok())
         .map(|h| h.trim().to_owned())

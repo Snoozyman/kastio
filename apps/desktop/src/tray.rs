@@ -46,6 +46,8 @@ pub struct Target {
 }
 
 pub struct Tray {
+    #[cfg(target_os = "macos")]
+    main_loop: RefCell<macos::MainLoop>,
     icon: TrayIcon,
     status: MenuItem,
     cast_to: Submenu,
@@ -72,6 +74,9 @@ impl Tray {
         status: &str,
         (resolution, fps, sound, move_playing): (Resolution, u32, Sound, bool),
     ) -> Result<Self, String> {
+        // macOS draws the icon only once the main thread's run loop runs.
+        #[cfg(target_os = "macos")]
+        let main_loop = macos::MainLoop::start()?;
         let status_item = MenuItem::new(status, false, None);
         let cast_to = Submenu::new("Cast screen to", true);
         cast_to
@@ -141,6 +146,8 @@ impl Tray {
             .build()
             .map_err(|e| e.to_string())?;
         Ok(Self {
+            #[cfg(target_os = "macos")]
+            main_loop: RefCell::new(main_loop),
             icon: tray,
             status: status_item,
             cast_to,
@@ -199,6 +206,8 @@ impl Tray {
     /// The next menu choice, if any.
     #[must_use]
     pub fn poll(&self) -> Option<Action> {
+        #[cfg(target_os = "macos")]
+        self.main_loop.borrow_mut().pump();
         while let Ok(event) = MenuEvent::receiver().try_recv() {
             if event.id == *self.end.id() {
                 return Some(Action::EndCast);
@@ -224,6 +233,51 @@ impl Tray {
             }
         }
         None
+    }
+}
+
+/// The macOS main run loop, which draws the menu-bar icon and delivers its
+/// clicks. The app's tokio runtime owns the main thread, so the loop is run
+/// for a moment on each [`Tray::poll`] instead of forever.
+#[cfg(target_os = "macos")]
+mod macos {
+    use std::time::Duration;
+
+    use winit::application::ApplicationHandler;
+    use winit::event::WindowEvent;
+    use winit::event_loop::{ActiveEventLoop, EventLoop};
+    use winit::platform::macos::{ActivationPolicy, EventLoopBuilderExtMacOS};
+    use winit::platform::pump_events::EventLoopExtPumpEvents;
+    use winit::window::WindowId;
+
+    /// Opens no windows; the loop runs only for the menu bar.
+    struct Idle;
+
+    impl ApplicationHandler for Idle {
+        fn resumed(&mut self, _event_loop: &ActiveEventLoop) {}
+
+        fn window_event(&mut self, _: &ActiveEventLoop, _: WindowId, _: WindowEvent) {}
+    }
+
+    pub struct MainLoop(EventLoop<()>);
+
+    impl MainLoop {
+        /// Starts the run loop, as a menu-bar app with no Dock icon. Must be
+        /// called on the main thread, before the tray icon is made.
+        pub fn start() -> Result<Self, String> {
+            let event_loop = EventLoop::builder()
+                .with_activation_policy(ActivationPolicy::Accessory)
+                .build()
+                .map_err(|e| e.to_string())?;
+            let mut main_loop = Self(event_loop);
+            main_loop.pump();
+            Ok(main_loop)
+        }
+
+        /// Handles what is waiting, without blocking.
+        pub fn pump(&mut self) {
+            let _ = self.0.pump_app_events(Some(Duration::ZERO), &mut Idle);
+        }
     }
 }
 

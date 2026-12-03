@@ -1,0 +1,204 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! Screen and sound capture. Everything the sender needs from an OS is a
+//! [`Capture`]: two receivers and the screen size. Each platform supplies
+//! [`start`]; Linux fills it from the ScreenCast desktop portal and PipeWire
+//! ([`linux`]), and macOS has none yet (docs/plan.md).
+//!
+//! Frames are timestamped on [`kastio_transport::now`] when the OS hands them
+//! over, so they share the clock the session sends on. Both channels are
+//! bounded and dropped into with `try_send`: a slow encoder loses frames, it
+//! never stalls capture.
+
+#[cfg(target_os = "linux")]
+mod linux;
+
+use std::sync::mpsc::Receiver;
+use std::time::Duration;
+
+#[cfg(target_os = "linux")]
+pub use linux::start;
+
+/// The sound format the sender encodes: 48 kHz stereo, as the spec's MVP profile requires.
+pub const AUDIO_RATE: u32 = 48_000;
+/// Channels captured and encoded.
+pub const AUDIO_CHANNELS: u32 = 2;
+
+/// Where the cast's sound comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Sound {
+    /// An output device of its own, the default while the cast runs: sound
+    /// plays only on the TV, and apps can be moved off or onto it.
+    #[default]
+    Output,
+    /// A copy of whatever the default output plays; the computer keeps
+    /// playing it too.
+    Mirror,
+}
+
+impl Sound {
+    /// Every choice, as the tray lists them.
+    pub const ALL: [Self; 2] = [Self::Output, Self::Mirror];
+
+    /// The name used on the command line and in `sender.json`.
+    #[must_use]
+    pub const fn key(self) -> &'static str {
+        match self {
+            Self::Output => "output",
+            Self::Mirror => "mirror",
+        }
+    }
+
+    /// What the tray shows.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Output => "Kastio output device",
+            Self::Mirror => "Mirror current output",
+        }
+    }
+
+    /// Reads a key, in any case. `None` for anything else.
+    #[must_use]
+    pub fn parse(key: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|s| s.key().eq_ignore_ascii_case(key))
+    }
+}
+
+/// How the cast takes its sound.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SoundSetup {
+    /// Where the sound comes from.
+    pub sound: Sound,
+    /// With [`Sound::Output`], also move the apps already playing to it for
+    /// the cast; otherwise only apps that follow the default go there.
+    pub move_playing: bool,
+}
+
+/// How a captured picture's bytes are laid out; 4 bytes per pixel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(
+    not(target_os = "linux"),
+    expect(dead_code, reason = "only Linux captures until macOS capture lands")
+)]
+pub enum PixelFormat {
+    /// B, G, R, unused.
+    Bgrx,
+    /// B, G, R, alpha.
+    Bgra,
+    /// R, G, B, unused.
+    Rgbx,
+    /// R, G, B, alpha.
+    Rgba,
+}
+
+/// One captured picture, rows packed with no padding.
+#[derive(Debug, Clone)]
+pub struct ScreenFrame {
+    /// Width in pixels.
+    pub width: u32,
+    /// Height in pixels.
+    pub height: u32,
+    /// Byte layout.
+    pub format: PixelFormat,
+    /// `width * height * 4` bytes.
+    pub data: Vec<u8>,
+    /// When it was captured, on the session clock.
+    pub captured: Duration,
+}
+
+/// Interleaved stereo samples at [`AUDIO_RATE`].
+#[derive(Debug, Clone)]
+pub struct AudioChunk {
+    /// `frames * AUDIO_CHANNELS` samples.
+    pub samples: Vec<f32>,
+    /// When the first sample was captured, on the session clock.
+    pub captured: Duration,
+}
+
+/// What went wrong while starting capture.
+#[derive(Debug, thiserror::Error)]
+pub enum CaptureError {
+    /// The portal failed, or the user cancelled its dialog.
+    #[cfg(target_os = "linux")]
+    #[error("screen sharing portal: {0}")]
+    Portal(#[from] ashpd::Error),
+    /// The portal returned no stream.
+    #[cfg(target_os = "linux")]
+    #[error("the portal shared no screen")]
+    NoStream,
+    /// PipeWire could not be set up.
+    #[cfg(target_os = "linux")]
+    #[error("pipewire: {0}")]
+    PipeWire(String),
+    /// This OS has no screen capture yet.
+    #[cfg(not(target_os = "linux"))]
+    #[error("casting the screen is not supported on this OS yet")]
+    Unsupported,
+}
+
+/// A running capture. Dropping it stops capture.
+pub struct Capture {
+    /// The platform's capture; dropping it stops capture. Declared first so
+    /// it stops before the receivers close.
+    _running: Box<dyn std::any::Any + Send>,
+    video: Option<Receiver<ScreenFrame>>,
+    audio: Option<Receiver<AudioChunk>>,
+    /// The size the OS reported when sharing started, if it did; with
+    /// display scaling it may be the logical size, so a negotiated one is
+    /// preferred.
+    reported_size: Option<(u32, u32)>,
+    /// Each picture size the capture negotiates.
+    negotiated: Receiver<(u32, u32)>,
+    /// A token that shares the same screen next time without asking.
+    pub restore_token: Option<String>,
+}
+
+impl Capture {
+    /// Pictures as they arrive; the OS sends one when the screen changes.
+    /// Handed out once.
+    pub fn take_video(&mut self) -> Option<Receiver<ScreenFrame>> {
+        self.video.take()
+    }
+
+    /// The cast's sound. Handed out once.
+    pub fn take_audio(&mut self) -> Option<Receiver<AudioChunk>> {
+        self.audio.take()
+    }
+
+    /// The real size of the shared screen in pixels: the first negotiated
+    /// size, waiting up to `wait` for it, else what the OS reported.
+    pub fn screen_size(&self, wait: Duration) -> Option<(u32, u32)> {
+        self.negotiated
+            .recv_timeout(wait)
+            .ok()
+            .or(self.reported_size)
+    }
+}
+
+/// No screen capture on this OS yet; the sender reports it and stops.
+#[cfg(not(target_os = "linux"))]
+pub async fn start(
+    _restore_token: Option<&str>,
+    _sound: SoundSetup,
+    _device: &str,
+) -> Result<Capture, CaptureError> {
+    Err(CaptureError::Unsupported)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sound_parse_reads_keys_in_any_case() {
+        assert_eq!(Sound::parse("Mirror"), Some(Sound::Mirror));
+    }
+
+    #[test]
+    fn sound_parse_rejects_unknown_keys() {
+        assert_eq!(Sound::parse("speakers"), None);
+    }
+}

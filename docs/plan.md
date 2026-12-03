@@ -69,6 +69,14 @@ The receiver gate passed; the sender is the next step of the desktop phase.
 - **Resolution and frame rate (decided 2026-12-03):** 720p, 1080p, 1440p or 4K at 30 or 60 fps, picked in the tray (remembered) or per cast with `--resolution` and `--fps`. The choice is a ceiling: a smaller screen is sent at its own size, never upscaled. The native TV receiver advertises up to 3840x2160 at 60 fps; whether NDL decodes above 1080p on webOS 22 is to be verified on the TV: 1440p30 and 1440p60 from this machine's 2560x1440 screen; 4K only from a 4K screen, since the sender never upscales. Bitrate stops at 50 Mbit/s.
 - **Gate:** on Linux (KDE Wayland), pick the TV from the tray, approve the portal once, and the desktop screen and system sound play on the LG TV through the native receiver; the latency the receiver reports holds flat for 10 minutes, and ending the cast returns the TV to the app it showed before.
 
+### macOS (started 2026-12-03)
+
+A Mac (Apple Silicon, macOS 27) is now available over SSH for building and testing.
+
+- **Order:** the receiver first (phone to Mac), then the sender with ScreenCaptureKit, VideoToolbox H.264 and the system-audio "mirror" sound; a Kastio output device on macOS (Core Audio process taps) comes after that.
+- **Build:** the Linux-only crates (PipeWire, the portal, the KSNI tray) are Linux target dependencies. Capture is split into shared types and a Linux backend; on macOS `kastio cast` reports that casting the screen is not supported yet. The tray pumps winit's event loop on each poll so the menu-bar icon draws while tokio owns the main thread.
+- **Gate (receiver):** the phone casts to the Mac app with no manual steps; picture and sound play in a window, the menu-bar icon shows the status, and closing the window ends the cast on the phone.
+
 ### Android app
 
 The app has two surfaces and nothing else: a tile in the Quick Settings panel, where the built-in cast button lives, and one settings screen.

@@ -20,6 +20,7 @@
 //! and ends it with SIGTERM. The sender listens and the TV dials in.
 
 mod capture;
+#[cfg(target_os = "linux")]
 mod default_sink;
 mod encode;
 mod hwenc;
