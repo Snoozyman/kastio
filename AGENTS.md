@@ -114,7 +114,7 @@ Dependencies point downward only: apps → bindings → crates → `kastio-proto
 ## Rules for the apps
 
 - **Android**: Kotlin, minimum API 29. No UI beyond the tile, the home-screen widget, the capture-consent flow, the "Play on TV" share dialog and one settings activity. The Rust library owns networking; Kotlin owns capture and encoding.
-- **webOS**: plain TypeScript, no UI framework, output must run on Chromium 87. Detect features at runtime; do not sniff versions.
+- **webOS**: plain TypeScript, no UI framework, output must run on Chromium 87 (webOS 22) and Chromium 85 (Samsung Tizen 6.5, the same app packaged by `cargo xtask tizen`). Detect features at runtime; do not sniff versions.
 - Do not add app frameworks (Tauri, Flutter, React Native, Enact) without asking.
 
 ## Build commands
@@ -125,6 +125,7 @@ Dependencies point downward only: apps → bindings → crates → `kastio-proto
 cargo xtask check      fmt, clippy, tests, kastio.h freshness, C smoke test (ASan), licences
 cargo xtask android    native libraries for all ABIs, the AAR and the debug APK (with lint)
 cargo xtask webos      WebAssembly module plus the .ipk
+cargo xtask tizen      WebAssembly module plus the unsigned Samsung .wgt
 cargo xtask webos-native  native receiver for webOS TVs plus its .ipk (webOS toolchain required)
 cargo xtask webos-repo <base-url>  both receivers plus a Homebrew Channel repository in dist/webos-repo
 cargo xtask macos      Kastio.app and a .dmg in dist/macos (on a Mac with Homebrew FFmpeg)
