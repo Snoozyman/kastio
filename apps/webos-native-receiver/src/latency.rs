@@ -30,6 +30,19 @@ pub fn handoff_age_ms(now: Duration, render_at: Duration, delay: Duration) -> u6
     u64::try_from(now.saturating_sub(captured).as_millis()).unwrap_or(u64::MAX)
 }
 
+/// The most audio worth keeping queued in NDL: three AAC frames (21 ms each)
+/// rides out network jitter on a LAN. NDL plays video against its audio
+/// clock, so every millisecond queued here also delays the picture.
+pub const MAX_QUEUED_AUDIO_MS: u64 = 64;
+
+/// True when a decoded audio frame should be dropped instead of queued:
+/// NDL already holds more than [`MAX_QUEUED_AUDIO_MS`]. Audio arrives as fast
+/// as NDL plays it, so a backlog (from start-up) never drains on its own.
+#[must_use]
+pub fn should_trim_audio(queued_ms: Option<u64>) -> bool {
+    queued_ms.is_some_and(|q| q > MAX_QUEUED_AUDIO_MS)
+}
+
 /// End-to-end latency: age at hand-off plus the audio still queued ahead of it.
 #[must_use]
 pub const fn latency_ms(handoff_age_ms: u64, queued_audio_ms: u64) -> u64 {
@@ -54,6 +67,21 @@ mod tests {
     #[test]
     fn queued_audio_ms_should_reject_available_above_total() {
         assert_eq!(queued_audio_ms(100, 200), None);
+    }
+
+    #[test]
+    fn should_trim_audio_when_the_queue_is_over_the_cap() {
+        assert!(should_trim_audio(Some(128)));
+    }
+
+    #[test]
+    fn should_not_trim_audio_at_the_cap() {
+        assert!(!should_trim_audio(Some(MAX_QUEUED_AUDIO_MS)));
+    }
+
+    #[test]
+    fn should_not_trim_audio_without_a_reading() {
+        assert!(!should_trim_audio(None));
     }
 
     #[test]

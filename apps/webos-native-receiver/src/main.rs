@@ -104,6 +104,8 @@ fn run_session(
         let mut last_log = Instant::now();
         let mut delay = Duration::ZERO;
         let mut audio_age_ms = 0u64;
+        // Audio frames dropped to keep NDL's queue short.
+        let mut trimmed_audio = 0u64;
         // Stall diagnostics, reset every log line: the longest NDL call (the
         // socket is not read meanwhile) and the longest wait for an event.
         let mut slowest_ndl = Duration::ZERO;
@@ -159,7 +161,14 @@ fn run_session(
                             if let Some(at) = render_at {
                                 audio_age_ms = latency::handoff_age_ms(now(), at, delay);
                             }
+                            let queued = ndl
+                                .audio_buffer()
+                                .and_then(|(total, available)| latency::queued_audio_ms(total, available));
                             match decoder.decode(&payload) {
+                                // Decoded either way so AAC's state stays right.
+                                Ok(_) if latency::should_trim_audio(queued) => {
+                                    trimmed_audio += 1;
+                                }
                                 Ok(pcm) => {
                                     let started = Instant::now();
                                     let played = ndl.audio(&to_s16le(pcm), pts);
@@ -198,7 +207,7 @@ fn run_session(
                     last_log = Instant::now();
                     let s = handle.stats();
                     log!(
-                        "video {video_frames} audio {audio_frames} errors {errors} rtt {:?} audio_buf {audio:?} queued_ms {queued:?} age_ms {audio_age_ms} latency_ms {latency} video_render_buf {:?} slowest_ndl_ms {} longest_wait_ms {}",
+                        "video {video_frames} audio {audio_frames} trimmed {trimmed_audio} errors {errors} rtt {:?} audio_buf {audio:?} queued_ms {queued:?} age_ms {audio_age_ms} latency_ms {latency} video_render_buf {:?} slowest_ndl_ms {} longest_wait_ms {}",
                         s.rtt,
                         ndl.video_render_buffer(),
                         slowest_ndl.as_millis(),
