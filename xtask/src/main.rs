@@ -5,6 +5,7 @@
 #![forbid(unsafe_code)]
 
 mod macos;
+mod version;
 mod webos_repo;
 
 use std::error::Error;
@@ -29,6 +30,8 @@ tasks:
             both receivers plus a Homebrew Channel repository in dist/webos-repo,
             for hosting at <base-url>
   macos     Kastio.app and a .dmg in dist/macos (on a Mac with Homebrew FFmpeg)
+  version [<x.y.z> | --check <tag>]
+            print, check or set the one version every app carries
   header    regenerate crates/kastio-ffi/include/kastio.h with cbindgen
   vectors   regenerate golden vectors (requires an approved spec change)
   valgrind  run the C smoke test under valgrind";
@@ -48,6 +51,7 @@ fn main() -> ExitCode {
         Some("android") => android(),
         Some("webos") => webos(),
         Some("tizen") => tizen(),
+        Some("version") => version::version(&env::args().skip(2).collect::<Vec<_>>()),
         Some("webos-native") => webos_native(),
         Some("webos-repo") => webos_repo_task(&env::args().skip(2).collect::<Vec<_>>()),
         Some("macos") => macos::macos(),

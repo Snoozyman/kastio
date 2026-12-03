@@ -129,6 +129,7 @@ cargo xtask tizen      WebAssembly module plus the unsigned Samsung .wgt
 cargo xtask webos-native  native receiver for webOS TVs plus its .ipk (webOS toolchain required)
 cargo xtask webos-repo <base-url>  both receivers plus a Homebrew Channel repository in dist/webos-repo
 cargo xtask macos      Kastio.app and a .dmg in dist/macos (on a Mac with Homebrew FFmpeg)
+cargo xtask version [<x.y.z> | --check <tag>]  print, check or set the one version every app carries
 cargo xtask header     regenerate kastio.h with cbindgen
 cargo xtask valgrind   run the C smoke test against kastio.h under valgrind
 cargo xtask vectors    regenerate golden vectors (requires an approved spec change)
