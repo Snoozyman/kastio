@@ -67,6 +67,11 @@
         <Preference
             app:key="version"
             app:title="@string/pref_version" />
+        <SwitchPreferenceCompat
+            app:defaultValue="true"
+            app:key="check_updates"
+            app:summary="@string/pref_check_updates_summary"
+            app:title="@string/pref_check_updates" />
         <Preference
             app:key="licences"
             app:summary="@string/pref_licences_summary"

@@ -88,6 +88,7 @@ class SettingsFragment : PreferenceFragmentCompat() {
         find("perm_notifications").isVisible = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
 
         bindUnlock()
+        bindUpdates()
 
         val device = find("device")
         device.setOnPreferenceClickListener { showPicker(); true }
@@ -127,6 +128,36 @@ class SettingsFragment : PreferenceFragmentCompat() {
                     ?: getString(R.string.pref_unlock_buy_loading)
             }
         }
+    }
+
+    /**
+     * The update switch, and a newer release on the Version row. Checked when
+     * the screen opens, at most once a day, so no background job is needed.
+     * Hidden where the store updates the app.
+     */
+    private fun bindUpdates() {
+        val updates = Updates.get()
+        val switch = find("check_updates")
+        switch.isVisible = updates.checks
+        if (!updates.checks) return
+        val version = find("version")
+        val show = {
+            lifecycleScope.launch {
+                val release = updates.newer(requireContext())
+                version.summary = release?.let { getString(R.string.pref_version_update, BuildConfig.VERSION_NAME, it.version) }
+                    ?: BuildConfig.VERSION_NAME
+                version.onPreferenceClickListener = release?.let { r ->
+                    Preference.OnPreferenceClickListener {
+                        // A phone without a browser just stays here.
+                        runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(r.page))) }
+                        true
+                    }
+                }
+            }
+        }
+        // The new value is stored after this returns; read it on the next pass.
+        switch.setOnPreferenceChangeListener { _, _ -> view?.post { show() }; true }
+        show()
     }
 
     private fun label(device: Device): String {
