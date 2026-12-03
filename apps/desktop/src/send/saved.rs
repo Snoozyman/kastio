@@ -1,0 +1,114 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! What the sender remembers between casts: the SSAP client key each TV
+//! handed out (so it prompts once), the TV used last, and the portal's
+//! restore token (so the screen is shared without the dialog next time).
+//! Kept in `$XDG_CONFIG_HOME/kastio/sender.json`, readable only by the user.
+
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+
+use serde::{Deserialize, Serialize};
+
+/// One TV the user has allowed this sender on.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SavedTv {
+    /// The name it had when last seen.
+    pub name: String,
+    /// The SSAP client key it handed out.
+    pub client_key: Option<String>,
+}
+
+/// Everything remembered.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Saved {
+    /// By device id (the SSDP `uuid:`).
+    #[serde(default)]
+    pub tvs: BTreeMap<String, SavedTv>,
+    /// The device cast to last.
+    #[serde(default)]
+    pub last: Option<String>,
+    /// The ScreenCast portal's restore token.
+    #[serde(default)]
+    pub restore_token: Option<String>,
+}
+
+fn path() -> Option<PathBuf> {
+    let base = std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))?;
+    Some(base.join("kastio").join("sender.json"))
+}
+
+impl Saved {
+    /// What was saved, or nothing if the file is missing or unreadable.
+    #[must_use]
+    pub fn load() -> Self {
+        path()
+            .and_then(|p| std::fs::read(p).ok())
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or_default()
+    }
+
+    /// Writes the file; failures are reported, not fatal: the next cast prompts again.
+    pub fn store(&self) {
+        let Some(path) = path() else { return };
+        if let Err(e) = write(&path, self) {
+            eprintln!("cast: cannot save {}: {e}", path.display());
+        }
+    }
+}
+
+fn write(path: &std::path::Path, saved: &Saved) -> std::io::Result<()> {
+    use std::io::Write;
+    #[cfg(unix)]
+    use std::os::unix::fs::OpenOptionsExt;
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let json = serde_json::to_vec_pretty(saved).map_err(std::io::Error::other)?;
+    let partial = path.with_extension("json.partial");
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    options.mode(0o600);
+    let mut file = options.open(&partial)?;
+    file.write_all(&json)?;
+    file.sync_all()?;
+    std::fs::rename(partial, path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn saved_round_trips_through_json() {
+        let mut saved = Saved {
+            last: Some("uuid:tv".into()),
+            restore_token: Some("token".into()),
+            ..Saved::default()
+        };
+        saved.tvs.insert(
+            "uuid:tv".into(),
+            SavedTv {
+                name: "Living room".into(),
+                client_key: Some("key".into()),
+            },
+        );
+        let json = serde_json::to_vec(&saved).expect("json");
+        assert_eq!(
+            serde_json::from_slice::<Saved>(&json).expect("parse"),
+            saved
+        );
+    }
+
+    #[test]
+    fn saved_reads_an_empty_object() {
+        assert_eq!(
+            serde_json::from_str::<Saved>("{}").expect("parse"),
+            Saved::default()
+        );
+    }
+}
