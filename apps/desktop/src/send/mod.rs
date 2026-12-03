@@ -4,16 +4,20 @@
 //! Kastio sink), the way the phone does.
 //!
 //! ```text
-//! kastio cast [--tv NAME]   one cast, until Ctrl-C, SIGTERM or the TV ends it
+//! kastio cast [--tv NAME] [--resolution 720p|1080p] [--fps 30|60]
+//!                           one cast, until Ctrl-C, SIGTERM or the TV ends it
 //! kastio cast --list        the TVs found on the network
 //! ```
+//!
+//! Without `--resolution` and `--fps`, the choice saved from the tray is used.
 //!
 //! Like the player, one cast is one process: the tray starts `kastio cast`
 //! and ends it with SIGTERM. The sender listens and the TV dials in.
 
 mod capture;
 mod encode;
-mod saved;
+pub mod quality;
+pub mod saved;
 
 use std::net::{IpAddr, Ipv4Addr, UdpSocket};
 use std::process::ExitCode;
@@ -22,7 +26,6 @@ use std::time::Duration;
 
 use kastio_discovery::search::{self, Device, DeviceKind};
 use kastio_discovery::ssap::{self, SsapClient};
-use kastio_proto::congestion::BitrateLimits;
 use kastio_proto::control::{AudioCapability, Track, VideoCapability};
 use kastio_proto::negotiate::Capabilities;
 use kastio_proto::session::FEATURE_STATS;
@@ -30,16 +33,16 @@ use kastio_proto::{Config, Event, Flags, Role, State};
 use kastio_transport::{Handle, now, random_nonce, random_session_id, random_token, uri};
 
 use capture::{AudioChunk, ScreenFrame};
-use encode::{AudioEncoder, Encoded, VideoEncoder, VideoSettings, fit_screen};
+use encode::{AudioEncoder, Encoded, VideoEncoder, VideoSettings};
+use quality::{Resolution, bitrate_limits, parse_fps, sink_frame, tv_frame};
 use saved::{Saved, SavedTv};
 
 type Result<T = ()> = std::result::Result<T, String>;
 
 /// How long the network is searched for TVs.
 const SCAN: Duration = Duration::from_secs(3);
-/// The fixed frame TVs get, and the bounds of a desktop sink's frame (spec, MVP profile).
-const FRAME: (u32, u32) = (1920, 1080);
-const FPS: u32 = 30;
+const USAGE: &str =
+    "usage: kastio cast [--tv NAME] [--resolution 720p|1080p] [--fps 30|60] [--list]";
 const AUDIO_BITRATE: u32 = 128_000;
 const TARGET_DELAY_MS: u64 = 40;
 /// A still screen sends no frames; the last one is sent again this often.
@@ -47,26 +50,39 @@ const REPEAT: Duration = Duration::from_millis(500);
 /// How long `bye` gets to leave before the process exits.
 const BYE_GRACE: Duration = Duration::from_millis(200);
 
+#[derive(Debug, Default, PartialEq, Eq)]
 struct Args {
     tv: Option<String>,
     list: bool,
+    resolution: Option<Resolution>,
+    fps: Option<u32>,
 }
 
 fn parse_args(args: impl Iterator<Item = String>) -> Result<Args> {
-    let mut parsed = Args {
-        tv: None,
-        list: false,
-    };
+    let mut parsed = Args::default();
     let mut args = args;
     while let Some(arg) = args.next() {
+        let mut value = || {
+            args.next()
+                .ok_or_else(|| format!("{arg} needs a value\n{USAGE}"))
+        };
         match arg.as_str() {
-            "--tv" => parsed.tv = Some(args.next().ok_or("--tv needs a name")?),
+            "--tv" => parsed.tv = Some(value()?),
             "--list" => parsed.list = true,
-            other => {
-                return Err(format!(
-                    "unknown argument {other}\nusage: kastio cast [--tv NAME] [--list]"
-                ));
+            "--resolution" => {
+                let v = value()?;
+                parsed.resolution = Some(
+                    Resolution::parse(&v)
+                        .ok_or_else(|| format!("unknown resolution {v}\n{USAGE}"))?,
+                );
             }
+            "--fps" => {
+                let v = value()?;
+                parsed.fps = Some(
+                    parse_fps(&v).ok_or_else(|| format!("unsupported frame rate {v}\n{USAGE}"))?,
+                );
+            }
+            other => return Err(format!("unknown argument {other}\n{USAGE}")),
         }
     }
     Ok(parsed)
@@ -141,14 +157,14 @@ fn host_name() -> String {
         .unwrap_or_else(|| "Desktop".into())
 }
 
-fn capabilities(size: (u32, u32)) -> Capabilities {
+fn capabilities(size: (u32, u32), fps: u32) -> Capabilities {
     let video = |profile: &str| VideoCapability {
         codec: "h264".into(),
         profile: Some(profile.into()),
         level: None,
         max_width: size.0,
         max_height: size.1,
-        max_fps: FPS,
+        max_fps: fps,
     };
     Capabilities {
         video: vec![video("high"), video("baseline")],
@@ -282,10 +298,21 @@ async fn cast(args: Args) -> Result {
     saved.last = Some(device.id.clone());
     saved.store();
 
+    let resolution = args.resolution.unwrap_or_else(|| saved.resolution());
+    let fps = args.fps.unwrap_or_else(|| saved.fps());
     let frame = match device.kind {
-        DeviceKind::LgTv => FRAME,
-        DeviceKind::KastioSink => capture.size.map_or(FRAME, |s| fit_screen(s, FRAME)),
+        DeviceKind::LgTv => tv_frame(resolution, capture.size),
+        DeviceKind::KastioSink => sink_frame(resolution, capture.size),
     };
+    let bitrate = bitrate_limits(frame, fps);
+    eprintln!(
+        "cast: offering {}x{} at {fps} fps (chose {}; screen {:?}), up to {} kbit/s",
+        frame.0,
+        frame.1,
+        resolution.key(),
+        capture.size,
+        bitrate.max / 1000
+    );
     let session = random_session_id().map_err(|e| e.to_string())?;
     let token = random_token().map_err(|e| e.to_string())?;
     let config = Config {
@@ -294,9 +321,9 @@ async fn cast(args: Args) -> Result {
         token: token.clone(),
         session: session.clone(),
         nonce: random_nonce().map_err(|e| e.to_string())?,
-        capabilities: capabilities(frame),
+        capabilities: capabilities(frame, fps),
         features: vec![FEATURE_STATS.into()],
-        bitrate: BitrateLimits::default(),
+        bitrate,
         audio_bitrate: AUDIO_BITRATE,
         target_delay_ms: TARGET_DELAY_MS,
     };
@@ -701,8 +728,26 @@ mod tests {
 
     #[test]
     fn capabilities_offer_high_then_baseline() {
-        let caps = capabilities(FRAME);
+        let caps = capabilities((1920, 1080), 30);
         let profiles: Vec<_> = caps.video.iter().map(|v| v.profile.as_deref()).collect();
         assert_eq!(profiles, vec![Some("high"), Some("baseline")]);
+    }
+
+    fn parse(args: &[&str]) -> Result<Args> {
+        parse_args(args.iter().map(|a| (*a).to_owned()))
+    }
+
+    #[test]
+    fn parse_args_reads_resolution_and_fps() {
+        let args = parse(&["--resolution", "720p", "--fps", "60"]).expect("args");
+        assert_eq!(
+            (args.resolution, args.fps),
+            (Some(Resolution::P720), Some(60))
+        );
+    }
+
+    #[test]
+    fn parse_args_rejects_an_unsupported_frame_rate() {
+        assert!(parse(&["--fps", "120"]).is_err());
     }
 }

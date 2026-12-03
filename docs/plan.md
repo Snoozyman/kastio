@@ -65,7 +65,8 @@ The receiver gate passed; the sender is the next step of the desktop phase.
 - **Start a cast:** the tray icon gets a "Cast screen to…" submenu listing the TVs found on the network, and `kastio cast [--tv NAME]` does the same from a terminal. No new windows.
 - **Discovery and launch:** SSDP search and an SSAP client (TLS pinned to LG's intermediate CA, client key saved per TV) join `crates/kastio-discovery`, ported from the Android app. The sender listens and the TV dials in, as with the phone.
 - **Capture on Linux:** the ScreenCast desktop portal hands over a PipeWire video stream; sound is the monitor of the default output.
-- **Encoding:** FFmpeg for H.264 and AAC-LC. H.264 tries VAAPI, then NVENC, then libx264 when the FFmpeg build has it. The desktop app is GPL-3.0-or-later, so a GPL FFmpeg build is allowed for it; the LGPL-only rule stays for anything under `crates/` and `bindings/`.
+- **Encoding:** FFmpeg for H.264 and AAC-LC. H.264 tries NVENC, then libx264 when the FFmpeg build has it; VAAPI needs unsafe FFmpeg calls and waits for an exception to the unsafe rule. The desktop app is GPL-3.0-or-later, so a GPL FFmpeg build is allowed for it; the LGPL-only rule stays for anything under `crates/` and `bindings/`.
+- **Resolution and frame rate (decided 2026-12-03):** 720p or 1080p at 30 or 60 fps, picked in the tray (remembered) or per cast with `--resolution` and `--fps`. The choice is a ceiling: a smaller screen is sent at its own size, never upscaled. The native TV receiver already accepts 60 fps. 1440p and 4K come next, after the TV shows it decodes them.
 - **Gate:** on Linux (KDE Wayland), pick the TV from the tray, approve the portal once, and the desktop screen and system sound play on the LG TV through the native receiver; the latency the receiver reports holds flat for 10 minutes, and ending the cast returns the TV to the app it showed before.
 
 ### Android app

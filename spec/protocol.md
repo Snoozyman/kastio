@@ -22,7 +22,7 @@ The first implementation builds only the subset below. Everything else in this s
 | Area | MVP implements | Deferred |
 | --- | --- | --- |
 | Binding | WebSocket (`ws`) | WebTransport / QUIC, raw TCP, `wss` |
-| Video | H.264 High profile, falling back to Baseline; 1920x1080 at 30 fps by default | HEVC, AV1, 60 fps |
+| Video | H.264 High profile, falling back to Baseline; 1920x1080 at 30 fps by default; a desktop source may offer 720p and 60 fps (approved 2026-12-03) | HEVC, AV1, 60 fps from phones |
 | Audio | AAC-LC, 48 kHz stereo, 128 kbit/s | Opus |
 | Control | `hello`, `auth`, `select`, `ready`, `ping`, `pong`, `stats`, `keyframe`, `error`, `bye` | `limit`, `pause`, `resume` |
 | Congestion | The first three rows of the send-queue table: raise, cut, drop and re-key | Frame rate and resolution step-down |
@@ -34,7 +34,7 @@ Recommended decisions for the MVP:
 - **Plain WebSocket is accepted on the local network.** Token authentication still applies. Payload encryption is the first security item after the MVP.
 - **The source captures into a fixed 1920x1080 landscape frame.** A phone held in portrait appears pillarboxed. This avoids renegotiating resolution on every rotation.
   - **Exception for desktop sinks (approved 2026-11-17).** A sink shown in a resizable window may receive the source's own screen shape instead: the source advertises its screen, in the orientation it has when the cast starts, scaled to fit the sink's maximum, as its `maxWidth` and `maxHeight`, and `select` picks that size as usual. Nothing on the wire changes. When the source's screen rotates during the cast, it sends a mid-session `select` with the new shape. TVs keep the fixed frame.
-- **Starting bitrate is 6 Mbit/s**, with a floor of 1 Mbit/s and a ceiling of 12 Mbit/s.
+- **Starting bitrate is 6 Mbit/s**, with a floor of 1 Mbit/s and a ceiling of 12 Mbit/s. A desktop source scales the start and ceiling with its frame size and, by the square root, its frame rate (approved 2026-12-03); these limits are local and nothing on the wire changes.
 - **A dropped connection ends the session.** The user taps the tile again.
 
 ## Goals and non-goals

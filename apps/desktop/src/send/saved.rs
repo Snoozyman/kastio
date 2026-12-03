@@ -10,6 +10,8 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
+use super::quality::{DEFAULT_FPS, FRAME_RATES, Resolution};
+
 /// One TV the user has allowed this sender on.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SavedTv {
@@ -31,6 +33,12 @@ pub struct Saved {
     /// The ScreenCast portal's restore token.
     #[serde(default)]
     pub restore_token: Option<String>,
+    /// The resolution picked in the tray, as its key ("720p").
+    #[serde(default)]
+    pub resolution: Option<String>,
+    /// The frame rate picked in the tray.
+    #[serde(default)]
+    pub fps: Option<u32>,
 }
 
 fn path() -> Option<PathBuf> {
@@ -42,6 +50,23 @@ fn path() -> Option<PathBuf> {
 }
 
 impl Saved {
+    /// The saved resolution, or the default for a missing or unknown one.
+    #[must_use]
+    pub fn resolution(&self) -> Resolution {
+        self.resolution
+            .as_deref()
+            .and_then(Resolution::parse)
+            .unwrap_or_default()
+    }
+
+    /// The saved frame rate, or the default for a missing or unsupported one.
+    #[must_use]
+    pub fn fps(&self) -> u32 {
+        self.fps
+            .filter(|fps| FRAME_RATES.contains(fps))
+            .unwrap_or(DEFAULT_FPS)
+    }
+
     /// What was saved, or nothing if the file is missing or unreadable.
     #[must_use]
     pub fn load() -> Self {
