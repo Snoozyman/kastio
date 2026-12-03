@@ -7,6 +7,7 @@
 
 pub mod announce;
 pub mod search;
+pub mod ssap;
 
 /// What can go wrong while announcing or serving the launch handshake.
 #[derive(Debug, thiserror::Error)]
@@ -23,6 +24,9 @@ pub enum Error {
     /// A device answered with something other than success.
     #[error("refused: {0}")]
     Refused(String),
+    /// TLS or the WebSocket to a TV failed.
+    #[error("tls: {0}")]
+    Tls(String),
     /// A device did not answer in time.
     #[error("timed out")]
     Timeout,
