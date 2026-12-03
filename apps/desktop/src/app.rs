@@ -15,7 +15,7 @@ use tokio::process::Command;
 
 use crate::ipc::{self, LevelName, PlayerEvent};
 use crate::send::saved::Saved;
-use crate::tray::{Action, Target, Tray};
+use crate::tray::{self, Action, Target, Tray};
 
 /// How often the tray menu is checked.
 const TRAY_POLL: Duration = Duration::from_millis(100);
@@ -162,18 +162,24 @@ pub fn run(name: Option<String>) -> ExitCode {
     };
     // Without a tray (a desktop without one) the app still works from a terminal.
     let saved = Saved::load();
-    let tray = Tray::new(
-        "Starting",
-        (
-            saved.resolution(),
-            saved.fps(),
-            saved.sound(),
-            saved.move_playing(),
-        ),
-    )
-    .map_err(|e| eprintln!("kastio: no tray icon: {e}"))
-    .ok();
-    let tray = tray.as_ref();
+    let choices = (
+        saved.resolution(),
+        saved.fps(),
+        saved.sound(),
+        saved.move_playing(),
+    );
+    tray::with_tray("Starting", choices, move |tray| {
+        run_discoverable(&runtime, tray, &identity, &name)
+    })
+}
+
+/// Stays discoverable and runs casts, one at a time, until Quit or Ctrl-C.
+fn run_discoverable(
+    runtime: &tokio::runtime::Runtime,
+    tray: Option<&Tray>,
+    identity: &Identity,
+    name: &str,
+) -> ExitCode {
     runtime.block_on(async {
         let mut poll = tokio::time::interval(TRAY_POLL);
         let (found_tx, mut found) = tokio::sync::mpsc::unbounded_channel();

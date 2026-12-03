@@ -6,6 +6,8 @@
 //! natively; GNOME needs the AppIndicator extension).
 
 use std::cell::RefCell;
+#[cfg(not(target_os = "macos"))]
+use std::process::ExitCode;
 
 use tray_icon::menu::{
     CheckMenuItem, Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem, Submenu,
@@ -53,9 +55,8 @@ pub struct Target {
     pub label: String,
 }
 
-pub struct Tray {
-    #[cfg(target_os = "macos")]
-    main_loop: RefCell<macos::MainLoop>,
+/// The tray icon and its menu; lives on the thread that made it.
+pub struct TrayMenu {
     icon: TrayIcon,
     status: MenuItem,
     cast_to: Submenu,
@@ -72,7 +73,7 @@ pub struct Tray {
 
 const SEARCHING: &str = "Searching for TVs…";
 
-impl Tray {
+impl TrayMenu {
     /// Shows the icon with `status` as its first menu line.
     ///
     /// # Errors
@@ -80,11 +81,8 @@ impl Tray {
     /// Returns a message if the desktop has no tray.
     pub fn new(
         status: &str,
-        (resolution, fps, sound, move_playing): (Resolution, u32, Sound, bool),
+        (resolution, fps, sound, move_playing): Choices,
     ) -> Result<Self, String> {
-        // macOS draws the icon only once the main thread's run loop runs.
-        #[cfg(target_os = "macos")]
-        let main_loop = macos::MainLoop::start()?;
         let status_item = MenuItem::new(status, false, None);
         let cast_to = Submenu::new("Cast screen to", true);
         cast_to
@@ -157,8 +155,6 @@ impl Tray {
         let builder = builder.with_icon(icon).with_title("Kastio");
         let tray = builder.build().map_err(|e| e.to_string())?;
         Ok(Self {
-            #[cfg(target_os = "macos")]
-            main_loop: RefCell::new(main_loop),
             icon: tray,
             status: status_item,
             cast_to,
@@ -217,8 +213,6 @@ impl Tray {
     /// The next menu choice, if any.
     #[must_use]
     pub fn poll(&self) -> Option<Action> {
-        #[cfg(target_os = "macos")]
-        self.main_loop.borrow_mut().pump();
         while let Ok(event) = MenuEvent::receiver().try_recv() {
             if event.id == *self.end.id() {
                 return Some(Action::EndCast);
@@ -247,48 +241,180 @@ impl Tray {
     }
 }
 
-/// The macOS main run loop, which draws the menu-bar icon and delivers its
-/// clicks. The app's tokio runtime owns the main thread, so the loop is run
-/// for a moment on each [`Tray::poll`] instead of forever.
+/// The saved choices the menu starts with: resolution, fps, sound and
+/// whether playing apps move.
+pub type Choices = (Resolution, u32, Sound, bool);
+
+/// Elsewhere the tray lives on the app's own thread: KSNI serves D-Bus from
+/// a thread of its own.
+#[cfg(not(target_os = "macos"))]
+pub type Tray = TrayMenu;
+
+/// Shows the tray with `status` and runs `run` with it (or without one, on
+/// a desktop that has no tray) until it returns.
+#[cfg(not(target_os = "macos"))]
+pub fn with_tray(
+    status: &str,
+    choices: Choices,
+    run: impl FnOnce(Option<&Tray>) -> ExitCode,
+) -> ExitCode {
+    let tray = TrayMenu::new(status, choices)
+        .map_err(|e| eprintln!("kastio: no tray icon: {e}"))
+        .ok();
+    run(tray.as_ref())
+}
+
+#[cfg(target_os = "macos")]
+pub use macos::{Tray, with_tray};
+
+/// macOS: the menu bar needs the main thread's event loop, and an open menu
+/// holds that thread until it closes. So the main thread runs only the
+/// event loop and the menu, and the app runs on a thread of its own with a
+/// [`Tray`] that passes updates in and choices out.
 #[cfg(target_os = "macos")]
 mod macos {
-    use std::time::Duration;
+    use std::process::ExitCode;
+    use std::sync::mpsc::{Receiver, Sender, channel};
+    use std::time::{Duration, Instant};
 
     use winit::application::ApplicationHandler;
-    use winit::event::WindowEvent;
-    use winit::event_loop::{ActiveEventLoop, EventLoop};
+    use winit::event::{StartCause, WindowEvent};
+    use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
     use winit::platform::macos::{ActivationPolicy, EventLoopBuilderExtMacOS};
-    use winit::platform::pump_events::EventLoopExtPumpEvents;
     use winit::window::WindowId;
 
-    /// Opens no windows; the loop runs only for the menu bar.
-    struct Idle;
+    use super::{Action, Choices, Target, TrayMenu};
 
-    impl ApplicationHandler for Idle {
+    /// How often the menu's clicks are passed on.
+    const MENU_POLL: Duration = Duration::from_millis(50);
+
+    /// A change for the menu, from the app's thread.
+    #[derive(Debug)]
+    pub enum Update {
+        Status(String),
+        Casting(bool),
+        Targets(Vec<Target>),
+        /// The app has finished; the event loop ends.
+        Exit,
+    }
+
+    /// The app's side of the tray: the same calls as the menu itself.
+    pub struct Tray {
+        proxy: EventLoopProxy<Update>,
+        actions: Receiver<Action>,
+    }
+
+    impl Tray {
+        pub fn set_status(&self, text: &str) {
+            let _ = self.proxy.send_event(Update::Status(text.to_owned()));
+        }
+
+        pub fn set_casting(&self, casting: bool) {
+            let _ = self.proxy.send_event(Update::Casting(casting));
+        }
+
+        pub fn set_targets(&self, targets: &[Target]) {
+            let _ = self.proxy.send_event(Update::Targets(targets.to_vec()));
+        }
+
+        /// The next menu choice, if any.
+        #[must_use]
+        pub fn poll(&self) -> Option<Action> {
+            self.actions.try_recv().ok()
+        }
+    }
+
+    /// The main thread's side: the menu itself, made once the loop runs.
+    struct MenuBar {
+        status: String,
+        choices: Choices,
+        menu: Option<TrayMenu>,
+        actions: Sender<Action>,
+    }
+
+    impl ApplicationHandler<Update> for MenuBar {
+        fn new_events(&mut self, event_loop: &ActiveEventLoop, cause: StartCause) {
+            // The icon may only be made once the loop runs (tray-icon docs).
+            if cause == StartCause::Init {
+                self.menu = TrayMenu::new(&self.status, self.choices)
+                    .map_err(|e| eprintln!("kastio: no menu-bar icon: {e}"))
+                    .ok();
+            }
+            if let Some(menu) = &self.menu {
+                while let Some(action) = menu.poll() {
+                    let _ = self.actions.send(action);
+                }
+            }
+            event_loop.set_control_flow(ControlFlow::WaitUntil(Instant::now() + MENU_POLL));
+        }
+
         fn resumed(&mut self, _event_loop: &ActiveEventLoop) {}
 
         fn window_event(&mut self, _: &ActiveEventLoop, _: WindowId, _: WindowEvent) {}
+
+        fn user_event(&mut self, event_loop: &ActiveEventLoop, update: Update) {
+            let Some(menu) = &self.menu else {
+                if matches!(update, Update::Exit) {
+                    event_loop.exit();
+                }
+                return;
+            };
+            match update {
+                Update::Status(text) => menu.set_status(&text),
+                Update::Casting(casting) => menu.set_casting(casting),
+                Update::Targets(targets) => menu.set_targets(&targets),
+                Update::Exit => event_loop.exit(),
+            }
+        }
     }
 
-    pub struct MainLoop(EventLoop<()>);
-
-    impl MainLoop {
-        /// Starts the run loop, as a menu-bar app with no Dock icon. Must be
-        /// called on the main thread, before the tray icon is made.
-        pub fn start() -> Result<Self, String> {
-            let event_loop = EventLoop::builder()
-                .with_activation_policy(ActivationPolicy::Accessory)
-                .build()
-                .map_err(|e| e.to_string())?;
-            let mut main_loop = Self(event_loop);
-            main_loop.pump();
-            Ok(main_loop)
+    /// Runs the menu bar on this (the main) thread, as a menu-bar app with
+    /// no Dock icon, and `run` on another until it returns.
+    pub fn with_tray(
+        status: &str,
+        choices: Choices,
+        run: impl FnOnce(Option<&Tray>) -> ExitCode + Send + 'static,
+    ) -> ExitCode {
+        let event_loop = match EventLoop::<Update>::with_user_event()
+            .with_activation_policy(ActivationPolicy::Accessory)
+            .build()
+        {
+            Ok(event_loop) => event_loop,
+            Err(e) => {
+                eprintln!("kastio: no menu-bar icon: {e}");
+                return run(None);
+            }
+        };
+        let proxy = event_loop.create_proxy();
+        let (actions_tx, actions) = channel();
+        let tray = Tray {
+            proxy: proxy.clone(),
+            actions,
+        };
+        let worker = std::thread::Builder::new()
+            .name("kastio-app".into())
+            .spawn(move || {
+                let code = run(Some(&tray));
+                let _ = proxy.send_event(Update::Exit);
+                code
+            });
+        let worker = match worker {
+            Ok(worker) => worker,
+            Err(e) => {
+                eprintln!("kastio: cannot start: {e}");
+                return ExitCode::FAILURE;
+            }
+        };
+        let mut bar = MenuBar {
+            status: status.to_owned(),
+            choices,
+            menu: None,
+            actions: actions_tx,
+        };
+        if let Err(e) = event_loop.run_app(&mut bar) {
+            eprintln!("kastio: menu bar stopped: {e}");
         }
-
-        /// Handles what is waiting, without blocking.
-        pub fn pump(&mut self) {
-            let _ = self.0.pump_app_events(Some(Duration::ZERO), &mut Idle);
-        }
+        worker.join().unwrap_or(ExitCode::FAILURE)
     }
 }
 
