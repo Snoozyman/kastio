@@ -30,6 +30,8 @@ pub enum Action {
     SetFps(u32),
     /// Take the cast's sound this way from the next cast on.
     SetSound(Sound),
+    /// Whether apps already playing move to the cast's output, from the next cast on.
+    SetMovePlaying(bool),
     EndCast,
     Quit,
 }
@@ -53,6 +55,7 @@ pub struct Tray {
     resolutions: Vec<(CheckMenuItem, Resolution)>,
     frame_rates: Vec<(CheckMenuItem, u32)>,
     sounds: Vec<(CheckMenuItem, Sound)>,
+    move_playing: CheckMenuItem,
     end: MenuItem,
     quit: MenuItem,
 }
@@ -67,7 +70,7 @@ impl Tray {
     /// Returns a message if the desktop has no tray.
     pub fn new(
         status: &str,
-        (resolution, fps, sound): (Resolution, u32, Sound),
+        (resolution, fps, sound, move_playing): (Resolution, u32, Sound, bool),
     ) -> Result<Self, String> {
         let status_item = MenuItem::new(status, false, None);
         let cast_to = Submenu::new("Cast screen to", true);
@@ -108,6 +111,11 @@ impl Tray {
         for (item, _) in &sounds {
             sound_menu.append(item).map_err(|e| e.to_string())?;
         }
+        let move_playing =
+            CheckMenuItem::new("Move playing apps to the TV", true, move_playing, None);
+        sound_menu
+            .append_items(&[&PredefinedMenuItem::separator(), &move_playing])
+            .map_err(|e| e.to_string())?;
         let end = MenuItem::new("End cast", false, None);
         let quit = MenuItem::new("Quit Kastio", true, None);
         let menu = Menu::new();
@@ -139,6 +147,7 @@ impl Tray {
             resolutions,
             frame_rates,
             sounds,
+            move_playing,
             targets: RefCell::new(Vec::new()),
             shown: RefCell::new(Vec::new()),
             end,
@@ -208,6 +217,10 @@ impl Tray {
             }
             if let Some(sound) = pick(&self.sounds, &event.id) {
                 return Some(Action::SetSound(sound));
+            }
+            if event.id == *self.move_playing.id() {
+                // The toolkit has already toggled the check mark.
+                return Some(Action::SetMovePlaying(self.move_playing.is_checked()));
             }
         }
         None

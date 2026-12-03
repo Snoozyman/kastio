@@ -8,8 +8,14 @@
 //! `wpctl set-default` write; the session manager then moves every stream that
 //! follows the default. If the cast dies without restoring, the session
 //! manager falls back to another output as soon as ours disappears.
+//!
+//! Apps already playing when the cast starts keep their output: the session
+//! manager remembers where each one was linked. With `move_playing`, each is
+//! pointed at the cast's output through its `target.object` metadata, and
+//! that is put back when the cast ends.
 
 use std::cell::{Cell, RefCell};
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use pipewire as pw;
@@ -18,6 +24,10 @@ use pw::types::ObjectType;
 
 /// The metadata key the user's chosen output is stored under.
 const KEY: &str = "default.configured.audio.sink";
+/// The per-stream metadata key naming the output a stream plays to.
+const TARGET: &str = "target.object";
+/// The node class of an app playing sound.
+const PLAYBACK: &str = "Stream/Output/Audio";
 /// The value type the session manager writes.
 const JSON: &str = "Spa:String:JSON";
 
@@ -42,7 +52,21 @@ fn names(value: &str, node: &str) -> bool {
 pub struct DefaultSink {
     metadata: Rc<RefCell<Option<Metadata>>>,
     saved: Saved,
+    /// Streams moved to the cast's output, with the target each had before.
+    moved: Vec<(u32, Saved)>,
+    /// Playback streams that still exist; the ones that ended are not touched.
+    streams: Rc<RefCell<BTreeSet<u32>>>,
     _listeners: Rc<RefCell<Vec<MetadataListener>>>,
+    _registry: (pw::registry::RegistryRc, pw::registry::Listener),
+}
+
+/// What a moved stream's target is set back to: what it had, unless that
+/// was our own output (left over from a cast that died), which is cleared.
+fn previous_target(had: Option<&Saved>, node: &str) -> Saved {
+    match had {
+        Some(saved) if saved.1.as_deref().is_some_and(|v| v != node) => saved.clone(),
+        _ => (None, None),
+    }
 }
 
 /// Runs the loop until the server has answered everything sent so far.
@@ -67,26 +91,44 @@ fn roundtrip(mainloop: &pw::main_loop::MainLoopRc, core: &pw::core::CoreRc) -> R
 }
 
 impl DefaultSink {
-    /// Makes the node named `node` the default output. `None` when the server
-    /// has no "default" metadata (no session manager): the output then stays
-    /// a choice the user makes by hand.
+    /// Makes the node named `node` the default output and, with
+    /// `move_playing`, moves the apps already playing to it. `None` when the
+    /// server has no "default" metadata (no session manager): the output then
+    /// stays a choice the user makes by hand.
     pub fn claim(
         mainloop: &pw::main_loop::MainLoopRc,
         core: &pw::core::CoreRc,
         node: &str,
+        move_playing: bool,
     ) -> Result<Option<Self>, String> {
         let registry = core.get_registry_rc().map_err(|e| e.to_string())?;
         let metadata: Rc<RefCell<Option<Metadata>>> = Rc::new(RefCell::new(None));
         let listeners: Rc<RefCell<Vec<MetadataListener>>> = Rc::new(RefCell::new(Vec::new()));
         let current: Rc<RefCell<Saved>> = Rc::new(RefCell::new((None, None)));
+        let streams: Rc<RefCell<BTreeSet<u32>>> = Rc::new(RefCell::new(BTreeSet::new()));
+        let targets: Rc<RefCell<BTreeMap<u32, Saved>>> = Rc::new(RefCell::new(BTreeMap::new()));
 
         let found = metadata.clone();
         let kept = listeners.clone();
         let seen = current.clone();
+        let seen_targets = targets.clone();
+        let playing = streams.clone();
+        let ended = streams.clone();
         let weak = registry.downgrade();
-        let _registry_listener = registry
+        let registry_listener = registry
             .add_listener_local()
+            .global_remove(move |id| {
+                ended.borrow_mut().remove(&id);
+            })
             .global(move |global| {
+                let is_playback = global.type_ == ObjectType::Node
+                    && global
+                        .props
+                        .is_some_and(|p| p.get("media.class") == Some(PLAYBACK));
+                if is_playback {
+                    playing.borrow_mut().insert(global.id);
+                    return;
+                }
                 let is_default = global.type_ == ObjectType::Metadata
                     && global
                         .props
@@ -101,12 +143,15 @@ impl DefaultSink {
                     return;
                 };
                 let seen = seen.clone();
+                let seen_targets = seen_targets.clone();
                 let listener = bound
                     .add_listener_local()
                     .property(move |subject, key, type_, value| {
+                        let entry = (type_.map(str::to_owned), value.map(str::to_owned));
                         if subject == 0 && key == Some(KEY) {
-                            *seen.borrow_mut() =
-                                (type_.map(str::to_owned), value.map(str::to_owned));
+                            *seen.borrow_mut() = entry;
+                        } else if key == Some(TARGET) {
+                            seen_targets.borrow_mut().insert(subject, entry);
                         }
                         0
                     })
@@ -127,20 +172,39 @@ impl DefaultSink {
         if saved.1.as_deref().is_some_and(|v| names(v, node)) {
             saved = (None, None);
         }
+        let mut moved = Vec::new();
         if let Some(meta) = metadata.borrow().as_ref() {
             meta.set_property(0, KEY, Some(JSON), Some(&value_for(node)));
+            if move_playing {
+                for &id in streams.borrow().iter() {
+                    let before = previous_target(targets.borrow().get(&id), node);
+                    meta.set_property(id, TARGET, None, Some(node));
+                    moved.push((id, before));
+                }
+            }
         }
         roundtrip(mainloop, core)?;
+        if !moved.is_empty() {
+            eprintln!("sound: moved {} playing app(s) to the cast", moved.len());
+        }
         Ok(Some(Self {
             metadata,
             saved,
+            moved,
+            streams,
             _listeners: listeners,
+            _registry: (registry, registry_listener),
         }))
     }
 
-    /// Puts back the output the user had chosen before the cast.
+    /// Puts back the output the user had chosen before the cast, and the
+    /// output of each app it moved that still plays.
     pub fn restore(self, mainloop: &pw::main_loop::MainLoopRc, core: &pw::core::CoreRc) {
         if let Some(meta) = self.metadata.borrow().as_ref() {
+            let alive = self.streams.borrow();
+            for (id, (type_, value)) in self.moved.iter().filter(|(id, _)| alive.contains(id)) {
+                meta.set_property(*id, TARGET, type_.as_deref(), value.as_deref());
+            }
             let (type_, value) = &self.saved;
             meta.set_property(0, KEY, type_.as_deref(), value.as_deref());
         }
@@ -184,7 +248,7 @@ mod tests {
         let context = pw::context::ContextRc::new(&mainloop, None).expect("context");
         let core = context.connect_rc(None).expect("core");
         let before = configured();
-        let claimed = DefaultSink::claim(&mainloop, &core, NODE)
+        let claimed = DefaultSink::claim(&mainloop, &core, NODE, false)
             .expect("claim")
             .expect("default metadata");
         let during = configured();
@@ -200,5 +264,25 @@ mod tests {
             "{ \"name\": \"alsa_output.kastio-cast-ish\" }",
             "kastio-cast"
         ));
+    }
+
+    #[test]
+    fn previous_target_keeps_an_app_routed_by_hand() {
+        let headset = (None, Some("alsa_output.headset".to_owned()));
+        assert_eq!(previous_target(Some(&headset), "kastio-cast"), headset);
+    }
+
+    #[test]
+    fn previous_target_is_none_for_an_app_following_the_default() {
+        assert_eq!(previous_target(None, "kastio-cast"), (None, None));
+    }
+
+    #[test]
+    fn previous_target_clears_a_left_over_move_to_the_cast() {
+        let left_over = (None, Some("kastio-cast".to_owned()));
+        assert_eq!(
+            previous_target(Some(&left_over), "kastio-cast"),
+            (None, None)
+        );
     }
 }

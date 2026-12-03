@@ -5,14 +5,15 @@
 //!
 //! ```text
 //! kastio cast [--tv NAME] [--resolution 720p|1080p|1440p|4k] [--fps 30|60]
-//!             [--sound output|mirror]
+//!             [--sound output|mirror] [--move-playing on|off]
 //!                           one cast, until Ctrl-C, SIGTERM or the TV ends it
 //! kastio cast --list        the TVs found on the network
 //! ```
 //!
-//! Without `--resolution`, `--fps` and `--sound`, the choice saved from the
-//! tray is used. `--sound output` (the default) adds an output device named
-//! after the TV and makes it the default while the cast runs; `--sound
+//! Without the options, the choices saved from the tray are used. `--sound
+//! output` (the default) adds an output device named after the TV and makes
+//! it the default while the cast runs; `--move-playing on` (the default) also
+//! moves the apps already playing to it, and back afterwards. `--sound
 //! mirror` copies whatever the current output plays.
 //!
 //! Like the player, one cast is one process: the tray starts `kastio cast`
@@ -40,7 +41,7 @@ use kastio_proto::session::FEATURE_STATS;
 use kastio_proto::{Config, Event, Flags, Role, State};
 use kastio_transport::{Handle, now, random_nonce, random_session_id, random_token, uri};
 
-use capture::{AudioChunk, ScreenFrame};
+use capture::{AudioChunk, ScreenFrame, SoundSetup};
 use encode::{AudioEncoder, Encoded, VideoEncoder, VideoSettings};
 use quality::{Resolution, bitrate_limits, parse_fps, sink_frame, tv_frame};
 use saved::{Saved, SavedTv};
@@ -50,7 +51,7 @@ type Result<T = ()> = std::result::Result<T, String>;
 /// How long the network is searched for TVs.
 const SCAN: Duration = Duration::from_secs(3);
 const USAGE: &str = "usage: kastio cast [--tv NAME] [--resolution 720p|1080p|1440p|4k] \
-                     [--fps 30|60] [--sound output|mirror] [--list]";
+                     [--fps 30|60] [--sound output|mirror] [--move-playing on|off] [--list]";
 const AUDIO_BITRATE: u32 = 128_000;
 /// How long the cast waits for PipeWire to report the screen's real size.
 const SIZE_WAIT: Duration = Duration::from_secs(2);
@@ -67,6 +68,7 @@ struct Args {
     resolution: Option<Resolution>,
     fps: Option<u32>,
     sound: Option<Sound>,
+    move_playing: Option<bool>,
 }
 
 fn parse_args(args: impl Iterator<Item = String>) -> Result<Args> {
@@ -97,6 +99,14 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Args> {
                 let v = value()?;
                 parsed.sound =
                     Some(Sound::parse(&v).ok_or_else(|| format!("unknown sound {v}\n{USAGE}"))?);
+            }
+            "--move-playing" => {
+                let v = value()?;
+                parsed.move_playing = Some(match v.as_str() {
+                    "on" => true,
+                    "off" => false,
+                    _ => return Err(format!("--move-playing takes on or off\n{USAGE}")),
+                });
             }
             other => return Err(format!("unknown argument {other}\n{USAGE}")),
         }
@@ -305,7 +315,10 @@ async fn cast(args: Args) -> Result {
     let device = choose(&devices, args.tv.as_deref(), saved.last.as_deref())?.clone();
     eprintln!("cast: casting to {} at {}", device.name, device.host);
 
-    let sound = args.sound.unwrap_or_else(|| saved.sound());
+    let sound = SoundSetup {
+        sound: args.sound.unwrap_or_else(|| saved.sound()),
+        move_playing: args.move_playing.unwrap_or_else(|| saved.move_playing()),
+    };
     let capture = capture::start(saved.restore_token.as_deref(), sound, &device.name)
         .await
         .map_err(|e| e.to_string())?;
@@ -846,6 +859,17 @@ mod tests {
     fn parse_args_reads_the_sound_choice() {
         let args = parse(&["--sound", "mirror"]).expect("args");
         assert_eq!(args.sound, Some(Sound::Mirror));
+    }
+
+    #[test]
+    fn parse_args_reads_move_playing_off() {
+        let args = parse(&["--move-playing", "off"]).expect("args");
+        assert_eq!(args.move_playing, Some(false));
+    }
+
+    #[test]
+    fn parse_args_rejects_a_move_playing_other_than_on_or_off() {
+        assert!(parse(&["--move-playing", "yes"]).is_err());
     }
 
     #[test]

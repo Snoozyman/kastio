@@ -81,6 +81,16 @@ impl Sound {
     }
 }
 
+/// How the cast takes its sound.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SoundSetup {
+    /// Where the sound comes from.
+    pub sound: Sound,
+    /// With [`Sound::Output`], also move the apps already playing to it for
+    /// the cast; otherwise only apps that follow the default go there.
+    pub move_playing: bool,
+}
+
 /// The PipeWire node name of the cast's output device.
 const OUTPUT_NODE: &str = "kastio-cast";
 
@@ -198,7 +208,7 @@ impl Drop for Capture {
 /// the output device in sound settings.
 pub async fn start(
     restore_token: Option<&str>,
-    sound: Sound,
+    sound: SoundSetup,
     device: &str,
 ) -> Result<Capture, CaptureError> {
     let proxy = Screencast::new().await?;
@@ -410,7 +420,13 @@ fn run_loop(
     fd: OwnedFd,
     node: u32,
     channels: Channels,
-    (sound_choice, description): (Sound, &str),
+    (
+        SoundSetup {
+            sound: sound_choice,
+            move_playing,
+        },
+        description,
+    ): (SoundSetup, &str),
     stop: pw::channel::Receiver<()>,
     started: &std::sync::mpsc::Sender<Result<(), String>>,
 ) -> Result<(), String> {
@@ -549,20 +565,22 @@ fn run_loop(
         .map_err(text)?;
 
     let default = match sound_choice {
-        Sound::Output => match DefaultSink::claim(&mainloop, &sound_core, OUTPUT_NODE) {
-            Ok(Some(default)) => {
-                eprintln!("sound: \"{description}\" is the default output during the cast");
-                Some(default)
+        Sound::Output => {
+            match DefaultSink::claim(&mainloop, &sound_core, OUTPUT_NODE, move_playing) {
+                Ok(Some(default)) => {
+                    eprintln!("sound: \"{description}\" is the default output during the cast");
+                    Some(default)
+                }
+                Ok(None) => {
+                    eprintln!("sound: no session manager; pick \"{description}\" as the output");
+                    None
+                }
+                Err(e) => {
+                    eprintln!("sound: could not make \"{description}\" the default output: {e}");
+                    None
+                }
             }
-            Ok(None) => {
-                eprintln!("sound: no session manager; pick \"{description}\" as the output");
-                None
-            }
-            Err(e) => {
-                eprintln!("sound: could not make \"{description}\" the default output: {e}");
-                None
-            }
-        },
+        }
         Sound::Mirror => None,
     };
 

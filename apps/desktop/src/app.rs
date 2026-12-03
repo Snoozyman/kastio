@@ -122,6 +122,7 @@ async fn cast_screen(
                 Some(Action::SetResolution(r)) => remember(|s| s.resolution = Some(r.key().into())),
                 Some(Action::SetFps(fps)) => remember(|s| s.fps = Some(fps)),
                 Some(Action::SetSound(sound)) => remember(|s| s.sound = Some(sound.key().into())),
+                Some(Action::SetMovePlaying(on)) => remember(|s| s.move_playing = Some(on)),
                 Some(Action::CastTo(_)) | None => {}
             },
         }
@@ -153,9 +154,17 @@ pub fn run(name: Option<String>) -> ExitCode {
     };
     // Without a tray (a desktop without one) the app still works from a terminal.
     let saved = Saved::load();
-    let tray = Tray::new("Starting", (saved.resolution(), saved.fps(), saved.sound()))
-        .map_err(|e| eprintln!("kastio: no tray icon: {e}"))
-        .ok();
+    let tray = Tray::new(
+        "Starting",
+        (
+            saved.resolution(),
+            saved.fps(),
+            saved.sound(),
+            saved.move_playing(),
+        ),
+    )
+    .map_err(|e| eprintln!("kastio: no tray icon: {e}"))
+    .ok();
     let tray = tray.as_ref();
     runtime.block_on(async {
         let mut poll = tokio::time::interval(TRAY_POLL);
@@ -200,6 +209,7 @@ pub fn run(name: Option<String>) -> ExitCode {
                         Some(Action::SetResolution(r)) => remember(|s| s.resolution = Some(r.key().into())),
                         Some(Action::SetFps(fps)) => remember(|s| s.fps = Some(fps)),
                         Some(Action::SetSound(sound)) => remember(|s| s.sound = Some(sound.key().into())),
+                        Some(Action::SetMovePlaying(on)) => remember(|s| s.move_playing = Some(on)),
                         Some(Action::EndCast) | None => {}
                     },
                 }
@@ -292,6 +302,7 @@ async fn play(
                 Some(Action::SetResolution(r)) => remember(|s| s.resolution = Some(r.key().into())),
                 Some(Action::SetFps(fps)) => remember(|s| s.fps = Some(fps)),
                 Some(Action::SetSound(sound)) => remember(|s| s.sound = Some(sound.key().into())),
+                Some(Action::SetMovePlaying(on)) => remember(|s| s.move_playing = Some(on)),
                 Some(Action::CastTo(_)) | None => {}
             },
         }

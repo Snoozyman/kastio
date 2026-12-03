@@ -43,6 +43,9 @@ pub struct Saved {
     /// Where the cast's sound comes from, as its key ("output").
     #[serde(default)]
     pub sound: Option<String>,
+    /// Whether apps already playing move to the cast's output device.
+    #[serde(default)]
+    pub move_playing: Option<bool>,
 }
 
 fn path() -> Option<PathBuf> {
@@ -78,6 +81,12 @@ impl Saved {
             .as_deref()
             .and_then(Sound::parse)
             .unwrap_or_default()
+    }
+
+    /// Whether apps already playing move to the cast; on unless turned off.
+    #[must_use]
+    pub fn move_playing(&self) -> bool {
+        self.move_playing.unwrap_or(true)
     }
 
     /// What was saved, or nothing if the file is missing or unreadable.
