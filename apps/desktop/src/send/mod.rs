@@ -21,6 +21,7 @@
 mod capture;
 mod default_sink;
 mod encode;
+mod hwenc;
 pub mod quality;
 pub mod saved;
 

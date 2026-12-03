@@ -2,9 +2,10 @@
 
 //! H.264 and AAC-LC encoding with FFmpeg for the sender.
 //!
-//! H.264 tries NVENC, then libx264 when the FFmpeg build has it (docs/plan.md,
-//! desktop sender). VAAPI needs a hardware frames context, which ffmpeg-next
-//! only offers through unsafe FFI, so it is not tried yet. Output is Annex B
+//! H.264 tries NVENC, then VAAPI on each render node (AMD and Intel, through
+//! [`super::hwenc`]), then libx264 when the FFmpeg build has it (docs/plan.md,
+//! desktop sender). `KASTIO_VIDEO_ENCODER=<name>` tries only that encoder,
+//! for testing one that would otherwise lose to an earlier one. Output is Annex B
 //! with the parameter sets in-band; each keyframe is preceded by a CONFIG
 //! message carrying the SPS and PPS whenever they change.
 
@@ -20,6 +21,7 @@ use kastio_media::annexb::parameter_sets;
 use kastio_proto::Flags;
 
 use super::capture::{AUDIO_CHANNELS, AUDIO_RATE, PixelFormat, ScreenFrame};
+use super::hwenc::{self, HwFrames};
 
 /// Microseconds: packet timestamps are capture times on the session clock.
 const MICROS: Rational = Rational(1, 1_000_000);
@@ -42,14 +44,21 @@ pub struct Encoded {
 /// An H.264 encoder candidate and the options that make it low-latency.
 struct Candidate {
     name: &'static str,
+    /// The format pictures are converted to before encoding.
     format: Pixel,
+    /// Pictures go through VAAPI surfaces.
+    vaapi: bool,
     options: &'static [(&'static str, &'static str)],
 }
 
-const CANDIDATES: [Candidate; 2] = [
+/// The environment variable that limits the encoders tried to one.
+const ENCODER_VAR: &str = "KASTIO_VIDEO_ENCODER";
+
+const CANDIDATES: [Candidate; 3] = [
     Candidate {
         name: "h264_nvenc",
         format: Pixel::YUV420P,
+        vaapi: false,
         options: &[
             ("preset", "p1"),
             ("tune", "ull"),
@@ -60,8 +69,19 @@ const CANDIDATES: [Candidate; 2] = [
         ],
     },
     Candidate {
+        name: "h264_vaapi",
+        format: Pixel::NV12,
+        vaapi: true,
+        options: &[
+            ("rc_mode", "CBR"),
+            // One frame in flight: each picture comes out before the next goes in.
+            ("async_depth", "1"),
+        ],
+    },
+    Candidate {
         name: "libx264",
         format: Pixel::YUV420P,
+        vaapi: false,
         options: &[
             ("preset", "ultrafast"),
             ("tune", "zerolatency"),
@@ -94,6 +114,8 @@ pub struct VideoEncoder {
     /// The scaled picture before it is centred in `output`; `None` when it fills it.
     inner: Option<frame::Video>,
     output: frame::Video,
+    /// GPU surfaces `output` is uploaded into, for VAAPI.
+    surfaces: Option<HwFrames>,
     want_key: bool,
 }
 
@@ -113,17 +135,31 @@ impl VideoEncoder {
     ///
     /// Returns the last FFmpeg error if no candidate opens.
     pub fn new(settings: VideoSettings, profile: &str) -> Result<Self, ffmpeg::Error> {
+        let only = std::env::var(ENCODER_VAR).ok();
+        Self::first_of(only.as_deref(), settings, profile)
+    }
+
+    /// Opens the first candidate that works, or only the one named `only`.
+    fn first_of(
+        only: Option<&str>,
+        settings: VideoSettings,
+        profile: &str,
+    ) -> Result<Self, ffmpeg::Error> {
         ffmpeg::init()?;
         let mut last = ffmpeg::Error::EncoderNotFound;
-        for candidate in &CANDIDATES {
-            match open(candidate, settings, profile) {
-                Ok(encoder) => {
+        let wanted = CANDIDATES
+            .iter()
+            .filter(|c| only.is_none_or(|name| name == c.name));
+        for candidate in wanted {
+            match open_candidate(candidate, settings, profile) {
+                Ok((encoder, surfaces, device)) => {
                     eprintln!(
-                        "video: encoding {}x{} at {} fps with {}",
+                        "video: encoding {}x{} at {} fps with {}{device}",
                         settings.width, settings.height, settings.fps, candidate.name
                     );
                     return Ok(Self {
                         encoder,
+                        surfaces,
                         name: candidate.name,
                         format: candidate.format,
                         settings,
@@ -164,7 +200,8 @@ impl VideoEncoder {
         self.want_key = true;
     }
 
-    /// Follows congestion control; both NVENC and libx264 reconfigure on the fly.
+    /// Follows congestion control; NVENC and libx264 reconfigure on the fly,
+    /// VAAPI keeps the rate it was opened with.
     pub fn set_bitrate(&mut self, bits_per_second: u32) {
         let rate = usize::try_from(bits_per_second).unwrap_or(usize::MAX);
         self.encoder.set_bit_rate(rate);
@@ -221,7 +258,13 @@ impl VideoEncoder {
             picture::Type::None
         });
         self.want_key = false;
-        self.encoder.send_frame(&self.output)?;
+        match &self.surfaces {
+            Some(surfaces) => {
+                let surface = surfaces.upload(&self.output)?;
+                self.encoder.send_frame(&surface)?;
+            }
+            None => self.encoder.send_frame(&self.output)?,
+        }
         self.drain()
     }
 
@@ -267,17 +310,59 @@ impl VideoEncoder {
     }
 }
 
+/// An opened encoder, its VAAPI surfaces if any, and the device for the log.
+type Opened = (ffmpeg::encoder::Video, Option<HwFrames>, String);
+
+/// Opens `candidate`; a VAAPI one on the first render node that can encode.
+fn open_candidate(
+    candidate: &Candidate,
+    settings: VideoSettings,
+    profile: &str,
+) -> Result<Opened, ffmpeg::Error> {
+    if !candidate.vaapi {
+        return open(candidate, settings, profile, None).map(|e| (e, None, String::new()));
+    }
+    let mut last = ffmpeg::Error::EncoderNotFound;
+    for node in hwenc::render_nodes() {
+        let attempt = HwFrames::new(&node, settings.width, settings.height).and_then(|surfaces| {
+            let encoder = open(candidate, settings, profile, Some(&surfaces))?;
+            Ok((encoder, Some(surfaces), format!(" on {node}")))
+        });
+        match attempt {
+            Ok(opened) => return Ok(opened),
+            Err(e) => last = e,
+        }
+    }
+    Err(last)
+}
+
+/// FFmpeg's name for `profile` in `encoder`: VAAPI has no plain baseline,
+/// only the constrained one the spec's baseline means anyway.
+fn profile_for<'a>(encoder: &str, profile: &'a str) -> &'a str {
+    match (encoder, profile) {
+        ("h264_vaapi", "baseline") => "constrained_baseline",
+        _ => profile,
+    }
+}
+
 fn open(
     candidate: &Candidate,
     settings: VideoSettings,
     profile: &str,
+    surfaces: Option<&HwFrames>,
 ) -> Result<ffmpeg::encoder::Video, ffmpeg::Error> {
     let codec =
         ffmpeg::encoder::find_by_name(candidate.name).ok_or(ffmpeg::Error::EncoderNotFound)?;
     let mut video = codec::Context::new_with_codec(codec).encoder().video()?;
     video.set_width(settings.width);
     video.set_height(settings.height);
-    video.set_format(candidate.format);
+    match surfaces {
+        Some(surfaces) => {
+            video.set_format(Pixel::VAAPI);
+            surfaces.attach(&mut video)?;
+        }
+        None => video.set_format(candidate.format),
+    }
     video.set_time_base(MICROS);
     video.set_frame_rate(Some(Rational(i32::try_from(settings.fps).unwrap_or(30), 1)));
     video.set_gop(settings.fps * GOP_SECONDS);
@@ -294,7 +379,7 @@ fn open(
     for (key, value) in candidate.options {
         options.set(key, value);
     }
-    options.set("profile", profile);
+    options.set("profile", profile_for(candidate.name, profile));
     video.open_with(options)
 }
 
@@ -322,21 +407,28 @@ pub fn fit_screen(screen: (u32, u32), bounds: (u32, u32)) -> (u32, u32) {
     (floor16(w).min(bounds.0), floor16(h).min(bounds.1))
 }
 
-/// Paints a planar YUV 4:2:0 frame black (limited range).
+/// Paints a YUV 4:2:0 frame black (limited range): planar YUV420P, or NV12
+/// with its chroma interleaved in one plane.
 fn fill_black(frame: &mut frame::Video) {
-    for (plane, value) in [(0, 16u8), (1, 128), (2, 128)] {
-        frame.data_mut(plane).fill(value);
+    for plane in 0..frame.planes() {
+        frame
+            .data_mut(plane)
+            .fill(if plane == 0 { 16 } else { 128 });
     }
 }
 
-/// Copies a smaller planar YUV 4:2:0 picture into the centre of `frame`.
+/// Copies a smaller YUV 4:2:0 picture (YUV420P or NV12, as `frame`) into the
+/// centre of `frame`.
 fn place_centred(inner: &frame::Video, frame: &mut frame::Video) {
     let x0 = ((frame.width() - inner.width()) / 2) & !1;
     let y0 = ((frame.height() - inner.height()) / 2) & !1;
-    for plane in 0..3 {
+    // NV12's one chroma plane holds U and V side by side: full width in bytes.
+    let interleaved = frame.format() == Pixel::NV12;
+    for plane in 0..frame.planes() {
         let shift = u32::from(plane > 0);
-        let (x, y) = ((x0 >> shift) as usize, (y0 >> shift) as usize);
-        let width = (inner.width() >> shift) as usize;
+        let across = if interleaved { 0 } else { shift };
+        let (x, y) = ((x0 >> across) as usize, (y0 >> shift) as usize);
+        let width = (inner.width() >> across) as usize;
         let rows = (inner.height() >> shift) as usize;
         let (from_stride, to_stride) = (inner.stride(plane), frame.stride(plane));
         let from = inner.data(plane);
@@ -577,6 +669,66 @@ mod tests {
         encoder.request_keyframe();
         let next = encoder.encode(&screen(67)).expect("encode");
         assert!(next.iter().any(|e| e.flags == Flags::KEY));
+    }
+
+    /// Needs a VAAPI render node that can encode H.264; skipped without one.
+    fn vaapi(settings: VideoSettings) -> Option<VideoEncoder> {
+        VideoEncoder::first_of(Some("h264_vaapi"), settings, "high").ok()
+    }
+
+    #[test]
+    fn vaapi_encoder_starts_with_config_then_key_and_keys_on_request() {
+        // VAAPI drivers have minimum sizes well above the 64x48 used above.
+        let settings = VideoSettings {
+            width: 320,
+            height: 240,
+            ..settings()
+        };
+        let Some(mut encoder) = vaapi(settings) else {
+            return;
+        };
+        let frame = |ms| ScreenFrame {
+            width: 320,
+            height: 180,
+            format: PixelFormat::Bgrx,
+            data: vec![0x80; 320 * 180 * 4],
+            captured: Duration::from_millis(ms),
+        };
+        let first = encoder.encode(&frame(1)).expect("encode");
+        let flags: Vec<_> = first.iter().map(|e| e.flags).collect();
+        assert_eq!(flags, vec![Flags::CONFIG, Flags::KEY]);
+        encoder.encode(&frame(34)).expect("encode");
+        encoder.request_keyframe();
+        let next = encoder.encode(&frame(67)).expect("encode");
+        assert!(next.iter().any(|e| e.flags == Flags::KEY), "{next:?}");
+    }
+
+    #[test]
+    fn vaapi_encoder_opens_the_baseline_profile() {
+        let settings = VideoSettings {
+            width: 320,
+            height: 240,
+            ..settings()
+        };
+        if vaapi(settings).is_none() {
+            return;
+        }
+        let baseline = VideoEncoder::first_of(Some("h264_vaapi"), settings, "baseline");
+        assert!(baseline.is_ok(), "baseline failed where high opened");
+    }
+
+    #[test]
+    fn place_centred_puts_nv12_chroma_at_the_full_byte_offset() {
+        let mut outer = frame::Video::new(Pixel::NV12, 8, 4);
+        fill_black(&mut outer);
+        let mut inner = frame::Video::new(Pixel::NV12, 4, 2);
+        inner.data_mut(0).fill(200);
+        inner.data_mut(1).fill(60);
+        place_centred(&inner, &mut outer);
+        // x 2, y 0 (rounded down to even): the first chroma row, bytes 2..6,
+        // two U,V pairs for the inner picture's four pixels.
+        let row = &outer.data(1)[..8];
+        assert_eq!(row, &[128, 128, 60, 60, 60, 60, 128, 128]);
     }
 
     #[test]
