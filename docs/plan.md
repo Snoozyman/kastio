@@ -58,6 +58,16 @@ The user wants to cast from the phone to a desktop app, and later from the deskt
 - **Window, video and sound (decided 2026-11-17):** winit for the window and keys, wgpu for drawing the decoded YUV frames with a shader, cpal for audio output. Audio is the master clock, as the spec requires.
 - **Gate:** the phone casts to the desktop app on Linux with no manual steps; picture and sound play in a window, the latency the app reports stays at or under 150 ms for 10 minutes, and closing the window ends the cast on the phone.
 
+### Desktop sender (decided 2026-12-03)
+
+The receiver gate passed; the sender is the next step of the desktop phase.
+
+- **Start a cast:** the tray icon gets a "Cast screen to…" submenu listing the TVs found on the network, and `kastio cast [--tv NAME]` does the same from a terminal. No new windows.
+- **Discovery and launch:** SSDP search and an SSAP client (TLS pinned to LG's intermediate CA, client key saved per TV) join `crates/kastio-discovery`, ported from the Android app. The sender listens and the TV dials in, as with the phone.
+- **Capture on Linux:** the ScreenCast desktop portal hands over a PipeWire video stream; sound is the monitor of the default output.
+- **Encoding:** FFmpeg for H.264 and AAC-LC. H.264 tries VAAPI, then NVENC, then libx264 when the FFmpeg build has it. The desktop app is GPL-3.0-or-later, so a GPL FFmpeg build is allowed for it; the LGPL-only rule stays for anything under `crates/` and `bindings/`.
+- **Gate:** on Linux (KDE Wayland), pick the TV from the tray, approve the portal once, and the desktop screen and system sound play on the LG TV through the native receiver; the latency the receiver reports holds flat for 10 minutes, and ending the cast returns the TV to the app it showed before.
+
 ### Android app
 
 The app has two surfaces and nothing else: a tile in the Quick Settings panel, where the built-in cast button lives, and one settings screen.
