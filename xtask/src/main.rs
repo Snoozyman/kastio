@@ -4,6 +4,7 @@
 
 #![forbid(unsafe_code)]
 
+mod macos;
 mod webos_repo;
 
 use std::error::Error;
@@ -26,6 +27,7 @@ tasks:
   webos-repo <base-url> [--source-url URL] [--allow-http]
             both receivers plus a Homebrew Channel repository in dist/webos-repo,
             for hosting at <base-url>
+  macos     Kastio.app and a .dmg in dist/macos (on a Mac with Homebrew FFmpeg)
   header    regenerate crates/kastio-ffi/include/kastio.h with cbindgen
   vectors   regenerate golden vectors (requires an approved spec change)
   valgrind  run the C smoke test under valgrind";
@@ -46,6 +48,7 @@ fn main() -> ExitCode {
         Some("webos") => webos(),
         Some("webos-native") => webos_native(),
         Some("webos-repo") => webos_repo_task(&env::args().skip(2).collect::<Vec<_>>()),
+        Some("macos") => macos::macos(),
         Some("header") => header(),
         Some("vectors") => vectors(),
         Some("valgrind") => c_smoke(&["valgrind", "--error-exitcode=9", "--leak-check=full"]),
