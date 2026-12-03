@@ -395,6 +395,17 @@ fn sound_properties(sound: Sound, description: &str) -> pw::properties::Properti
     }
 }
 
+/// How the sound stream connects for `sound`.
+fn sound_flags(sound: Sound) -> pw::stream::StreamFlags {
+    let flags = pw::stream::StreamFlags::MAP_BUFFERS | pw::stream::StreamFlags::RT_PROCESS;
+    match sound {
+        // An output device waits for apps to link to it.
+        Sound::Output => flags,
+        // A mirror links itself to the default output's monitor.
+        Sound::Mirror => flags | pw::stream::StreamFlags::AUTOCONNECT,
+    }
+}
+
 fn run_loop(
     fd: OwnedFd,
     node: u32,
@@ -528,13 +539,13 @@ fn run_loop(
         .map_err(text)?;
     let audio_pod = audio_format_pod()?;
     let mut audio_params = [Pod::from_bytes(&audio_pod).ok_or("the audio format does not parse")?];
-    let mut flags = pw::stream::StreamFlags::MAP_BUFFERS | pw::stream::StreamFlags::RT_PROCESS;
-    if sound_choice == Sound::Mirror {
-        // An output device waits for apps to link to it; a mirror links itself.
-        flags |= pw::stream::StreamFlags::AUTOCONNECT;
-    }
     sound
-        .connect(spa::utils::Direction::Input, None, flags, &mut audio_params)
+        .connect(
+            spa::utils::Direction::Input,
+            None,
+            sound_flags(sound_choice),
+            &mut audio_params,
+        )
         .map_err(text)?;
 
     let default = match sound_choice {
@@ -577,6 +588,103 @@ mod tests {
     #[test]
     fn sound_parse_rejects_unknown_keys() {
         assert_eq!(Sound::parse("speakers"), None);
+    }
+
+    /// A 16-bit stereo WAV file of a 440 Hz tone at half scale.
+    fn tone_wav(seconds: u32) -> Vec<u8> {
+        let frames = AUDIO_RATE * seconds;
+        let bytes = frames * 4;
+        let mut wav = Vec::new();
+        wav.extend_from_slice(b"RIFF");
+        wav.extend_from_slice(&(36 + bytes).to_le_bytes());
+        wav.extend_from_slice(b"WAVEfmt ");
+        wav.extend_from_slice(&16u32.to_le_bytes());
+        wav.extend_from_slice(&1u16.to_le_bytes());
+        wav.extend_from_slice(&2u16.to_le_bytes());
+        wav.extend_from_slice(&AUDIO_RATE.to_le_bytes());
+        wav.extend_from_slice(&(AUDIO_RATE * 4).to_le_bytes());
+        wav.extend_from_slice(&4u16.to_le_bytes());
+        wav.extend_from_slice(&16u16.to_le_bytes());
+        wav.extend_from_slice(b"data");
+        wav.extend_from_slice(&bytes.to_le_bytes());
+        for i in 0..frames {
+            let phase = f64::from(i) * 440.0 * std::f64::consts::TAU / f64::from(AUDIO_RATE);
+            #[allow(clippy::cast_possible_truncation)] // within ±16384
+            let sample = (phase.sin() * 16384.0) as i16;
+            wav.extend_from_slice(&sample.to_le_bytes());
+            wav.extend_from_slice(&sample.to_le_bytes());
+        }
+        wav
+    }
+
+    /// Needs PipeWire and `pw-play`. Plays a tone into the output device by
+    /// name, without touching the default output, and checks it arrives.
+    #[test]
+    #[ignore = "needs a running PipeWire and pw-play"]
+    fn output_device_receives_what_an_app_plays_to_it() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicU32, Ordering};
+
+        pw::init();
+        let mainloop = pw::main_loop::MainLoopRc::new(None).expect("loop");
+        let context = pw::context::ContextRc::new(&mainloop, None).expect("context");
+        let core = context.connect_rc(None).expect("core");
+        let stream = pw::stream::StreamBox::new(
+            &core,
+            "kastio-sound",
+            sound_properties(Sound::Output, "Kastio test"),
+        )
+        .expect("stream");
+        let peak = Arc::new(AtomicU32::new(0));
+        let seen = peak.clone();
+        let _listener = stream
+            .add_local_listener_with_user_data(())
+            .process(move |stream, ()| {
+                let Some(mut buffer) = stream.dequeue_buffer() else {
+                    return;
+                };
+                let Some(data) = buffer.datas_mut().first_mut() else {
+                    return;
+                };
+                let size = usize::try_from(data.chunk().size()).unwrap_or(0);
+                let Some(bytes) = data.data().and_then(|b| b.get(..size)) else {
+                    return;
+                };
+                for b in bytes.chunks_exact(4) {
+                    let level = f32::from_le_bytes([b[0], b[1], b[2], b[3]]).abs();
+                    seen.fetch_max(level.to_bits(), Ordering::Relaxed);
+                }
+            })
+            .register()
+            .expect("listener");
+        let pod = audio_format_pod().expect("format");
+        let mut params = [Pod::from_bytes(&pod).expect("pod")];
+        stream
+            .connect(
+                spa::utils::Direction::Input,
+                None,
+                sound_flags(Sound::Output),
+                &mut params,
+            )
+            .expect("connect");
+
+        let dir = std::env::temp_dir().join(format!("kastio-tone-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let wav = dir.join("tone.wav");
+        std::fs::write(&wav, tone_wav(1)).expect("wav");
+        let mut player = std::process::Command::new("pw-play")
+            .args(["--target", OUTPUT_NODE])
+            .arg(&wav)
+            .spawn()
+            .expect("pw-play");
+        let quit = mainloop.clone();
+        let timer = mainloop.loop_().add_timer(move |_| quit.quit());
+        let _ = timer.update_timer(Some(Duration::from_millis(1500)), None);
+        mainloop.run();
+        let _ = player.wait();
+        let _ = std::fs::remove_dir_all(&dir);
+        let peak = f32::from_bits(peak.load(Ordering::Relaxed));
+        assert!(peak > 0.3, "peak {peak}");
     }
 
     #[test]
