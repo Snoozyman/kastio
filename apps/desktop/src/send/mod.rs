@@ -584,6 +584,9 @@ fn video_loop(frames: &Receiver<ScreenFrame>, commands: &Receiver<VideoControl>,
     let mut sent_at = Duration::ZERO;
     let mut accepted = Vec::new();
     let mut times = EncodeTimes::default();
+    let mut pacer = Pacer::default();
+    // The newest picture not yet encoded, waiting for its slot.
+    let mut pending: Option<ScreenFrame> = None;
     loop {
         loop {
             match commands.try_recv() {
@@ -617,24 +620,43 @@ fn video_loop(frames: &Receiver<ScreenFrame>, commands: &Receiver<VideoControl>,
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => return,
             }
         }
-        let wait = encoder.as_ref().map_or(REPEAT, |(e, _)| {
-            Duration::from_millis(1000 / u64::from(e.settings().fps.max(1)))
-        });
-        let frame = match frames.recv_timeout(wait) {
-            Ok(frame) => frame,
-            Err(RecvTimeoutError::Timeout) => {
-                // A still screen: send the last picture again now and then.
-                let Some(mut again) = last.clone() else {
-                    continue;
-                };
-                if now().saturating_sub(sent_at) < REPEAT {
-                    continue;
-                }
-                again.captured = now();
-                again
+        let Some(fps) = encoder.as_ref().map(|(e, _)| e.settings().fps) else {
+            // Nothing to encode with yet: keep the newest picture for later.
+            match frames.recv_timeout(REPEAT) {
+                Ok(frame) => last = Some(newest(frame, frames)),
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => return,
             }
-            Err(RecvTimeoutError::Disconnected) => return,
+            continue;
         };
+        pacer.set_fps(fps);
+        let wait = if pending.is_some() {
+            pacer.wait(now())
+        } else {
+            pacer.interval()
+        };
+        match frames.recv_timeout(wait) {
+            // Screens refresh faster than the cast's frame rate (144 Hz here);
+            // only the newest picture is worth encoding.
+            Ok(frame) => pending = Some(newest(frame, frames)),
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => return,
+        }
+        let frame = if pending.is_some() {
+            if !pacer.ready(now()) {
+                continue;
+            }
+            pending.take()
+        } else {
+            // A still screen: send the last picture again now and then.
+            last.clone()
+                .filter(|_| now().saturating_sub(sent_at) >= REPEAT)
+                .map(|mut again| {
+                    again.captured = now();
+                    again
+                })
+        };
+        let Some(frame) = frame else { continue };
         if let Some((e, track)) = encoder.as_mut() {
             let started = now();
             match e.encode(&frame) {
@@ -642,9 +664,65 @@ fn video_loop(frames: &Receiver<ScreenFrame>, commands: &Receiver<VideoControl>,
                 Err(err) => eprintln!("cast: {} failed on a frame: {err}", e.name()),
             }
             sent_at = now();
+            pacer.sent(sent_at);
             times.add(sent_at.saturating_sub(started), e.name());
         }
         last = Some(frame);
+    }
+}
+
+/// The newest picture waiting, `frame` if none is newer; older ones are dropped.
+fn newest(frame: ScreenFrame, frames: &Receiver<ScreenFrame>) -> ScreenFrame {
+    frames.try_iter().last().unwrap_or(frame)
+}
+
+/// A picture this close to its slot is encoded now rather than a refresh later.
+const PACE_SLACK: Duration = Duration::from_millis(2);
+
+/// Spaces encoded pictures at the cast's frame rate, on a fixed grid so a
+/// faster screen (144 Hz) still averages exactly that rate.
+#[derive(Debug, Default)]
+struct Pacer {
+    interval: Duration,
+    /// When the next picture is due, on the session clock.
+    next: Option<Duration>,
+}
+
+impl Pacer {
+    fn set_fps(&mut self, fps: u32) {
+        let interval = Duration::from_secs(1) / fps.max(1);
+        if interval != self.interval {
+            *self = Self {
+                interval,
+                next: None,
+            };
+        }
+    }
+
+    const fn interval(&self) -> Duration {
+        self.interval
+    }
+
+    /// True when a picture may be encoded at `now`.
+    fn ready(&self, now: Duration) -> bool {
+        self.next.is_none_or(|due| now + PACE_SLACK >= due)
+    }
+
+    /// How long until a picture may be encoded.
+    fn wait(&self, now: Duration) -> Duration {
+        self.next
+            .map_or(Duration::ZERO, |due| due.saturating_sub(now + PACE_SLACK))
+    }
+
+    /// A picture went out at `now`.
+    fn sent(&mut self, now: Duration) {
+        // Behind by a whole slot (a still screen, a slow encode): restart the
+        // grid instead of bursting to catch up.
+        let base = self
+            .next
+            .filter(|&due| now < due + self.interval)
+            .unwrap_or(now);
+        self.next = Some(base + self.interval);
     }
 }
 
@@ -778,5 +856,50 @@ mod tests {
     #[test]
     fn parse_args_rejects_an_unsupported_frame_rate() {
         assert!(parse(&["--fps", "120"]).is_err());
+    }
+
+    /// Pictures encoded in one second from a screen refreshing every `refresh`.
+    fn paced(fps: u32, refresh: Duration) -> u32 {
+        let mut pacer = Pacer::default();
+        pacer.set_fps(fps);
+        let mut at = Duration::ZERO;
+        let mut sent = 0;
+        while at < Duration::from_secs(1) {
+            if pacer.ready(at) {
+                pacer.sent(at);
+                sent += 1;
+            }
+            at += refresh;
+        }
+        sent
+    }
+
+    #[test]
+    fn pacer_holds_a_144_hz_screen_to_60_fps() {
+        let sent = paced(60, Duration::from_micros(6_944));
+        assert!((59..=61).contains(&sent), "sent {sent}");
+    }
+
+    #[test]
+    fn pacer_takes_every_other_picture_for_30_fps_from_60_hz() {
+        let sent = paced(30, Duration::from_micros(16_683));
+        assert!((29..=31).contains(&sent), "sent {sent}");
+    }
+
+    #[test]
+    fn pacer_passes_every_picture_of_a_screen_at_the_cast_rate() {
+        let sent = paced(60, Duration::from_micros(16_683));
+        assert!((59..=61).contains(&sent), "sent {sent}");
+    }
+
+    #[test]
+    fn pacer_waits_until_the_next_slot() {
+        let mut pacer = Pacer::default();
+        pacer.set_fps(50);
+        pacer.sent(Duration::ZERO);
+        assert_eq!(
+            pacer.wait(Duration::from_millis(8)),
+            Duration::from_millis(10)
+        );
     }
 }
