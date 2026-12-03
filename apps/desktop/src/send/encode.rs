@@ -421,6 +421,11 @@ fn open(
         options.set(key, value);
     }
     options.set("profile", profile_for(candidate.name, profile));
+    if candidate.name == "libx264" {
+        // Without a VBV buffer libx264 ignores the max rate and lets noisy
+        // screens burst far past it; a quarter second of the rate holds it.
+        options.set("bufsize", &(settings.bitrate / 4).to_string());
+    }
     video.open_with(options)
 }
 
@@ -829,6 +834,17 @@ mod tests {
     #[test]
     fn vaapi_encoder_follows_a_lower_bitrate() {
         let Some(encoder) = vaapi(settings_1080p(20_000_000)) else {
+            return;
+        };
+        let (high, low) = before_and_after_a_cut(encoder);
+        assert!(low * 4 < high, "high {high}, low {low}");
+    }
+
+    #[test]
+    fn libx264_follows_a_lower_bitrate() {
+        let Ok(encoder) =
+            VideoEncoder::first_of(Some("libx264"), settings_1080p(20_000_000), "high")
+        else {
             return;
         };
         let (high, low) = before_and_after_a_cut(encoder);
