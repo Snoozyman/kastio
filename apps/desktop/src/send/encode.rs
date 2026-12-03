@@ -95,7 +95,6 @@ pub struct VideoEncoder {
     inner: Option<frame::Video>,
     output: frame::Video,
     want_key: bool,
-    last_config: Vec<u8>,
 }
 
 fn capture_pixel(format: PixelFormat) -> Pixel {
@@ -137,7 +136,6 @@ impl VideoEncoder {
                             settings.height,
                         ),
                         want_key: true,
-                        last_config: Vec::new(),
                     });
                 }
                 Err(e) => {
@@ -244,18 +242,16 @@ impl VideoEncoder {
                 .pts()
                 .and_then(|p| u64::try_from(p).ok())
                 .unwrap_or_default();
-            if packet.is_key() {
-                if let Some((sps, pps)) = parameter_sets(data) {
-                    let config = [&[0, 0, 0, 1][..], sps, &[0, 0, 0, 1], pps].concat();
-                    if config != self.last_config {
-                        out.push(Encoded {
-                            flags: Flags::CONFIG,
-                            pts_us,
-                            data: config.clone(),
-                        });
-                        self.last_config = config;
-                    }
-                }
+            // Every keyframe carries its parameter sets as a CONFIG; the
+            // sender drops repeats once the sink has accepted one.
+            if packet.is_key()
+                && let Some((sps, pps)) = parameter_sets(data)
+            {
+                out.push(Encoded {
+                    flags: Flags::CONFIG,
+                    pts_us,
+                    data: [&[0, 0, 0, 1][..], sps, &[0, 0, 0, 1], pps].concat(),
+                });
             }
             out.push(Encoded {
                 flags: if packet.is_key() {

@@ -471,10 +471,74 @@ fn spawn<C: Send + 'static>(
     Ok((control, thread))
 }
 
+/// Sends a video encoder's output. A CONFIG goes out only when it differs
+/// from the one the sink last accepted; when the core refuses one, the
+/// encoder makes a fresh keyframe so the next try carries it again.
+fn send_video(
+    source: &Handle,
+    track: u8,
+    encoded: Vec<Encoded>,
+    accepted: &mut Vec<u8>,
+    encoder: &mut VideoEncoder,
+) {
+    for e in encoded {
+        if e.flags == Flags::CONFIG {
+            if e.data == *accepted {
+                continue;
+            }
+            match source.send_frame(track, e.flags, e.pts_us, &e.data) {
+                Ok(()) => accepted.clone_from(&e.data),
+                Err(err) => {
+                    eprintln!("cast: video config refused ({err}); retrying at the next keyframe");
+                    encoder.request_keyframe();
+                }
+            }
+            continue;
+        }
+        // Before streaming, or after the TV left, frames have nowhere to go.
+        let _ = source.send_frame(track, e.flags, e.pts_us, &e.data);
+    }
+}
+
+/// Encode time per frame, reported with the session stats so the cost of a
+/// resolution and frame rate shows.
+#[derive(Default)]
+struct EncodeTimes {
+    frames: u32,
+    total: Duration,
+    worst: Duration,
+    since: Duration,
+}
+
+impl EncodeTimes {
+    fn add(&mut self, took: Duration, name: &str) {
+        self.frames += 1;
+        self.total += took;
+        self.worst = self.worst.max(took);
+        let now = now();
+        if now.saturating_sub(self.since) >= Duration::from_secs(10) {
+            if self.frames > 0 {
+                eprintln!(
+                    "cast: {name} {} frames, {:.1} ms average, {:.1} ms worst",
+                    self.frames,
+                    self.total.as_secs_f64() * 1000.0 / f64::from(self.frames),
+                    self.worst.as_secs_f64() * 1000.0
+                );
+            }
+            *self = Self {
+                since: now,
+                ..Self::default()
+            };
+        }
+    }
+}
+
 fn video_loop(frames: &Receiver<ScreenFrame>, commands: &Receiver<VideoControl>, source: &Handle) {
     let mut encoder: Option<(VideoEncoder, u8)> = None;
     let mut last: Option<ScreenFrame> = None;
     let mut sent_at = Duration::ZERO;
+    let mut accepted = Vec::new();
+    let mut times = EncodeTimes::default();
     loop {
         loop {
             match commands.try_recv() {
@@ -483,7 +547,11 @@ fn video_loop(frames: &Receiver<ScreenFrame>, commands: &Receiver<VideoControl>,
                     profile,
                     track,
                 }) => match VideoEncoder::new(settings, &profile) {
-                    Ok(e) => encoder = Some((e, track)),
+                    Ok(e) => {
+                        encoder = Some((e, track));
+                        // A new select needs its config sent even if unchanged.
+                        accepted.clear();
+                    }
                     Err(e) => {
                         eprintln!("cast: no usable H.264 encoder: {e}");
                         source.close(Some("the desktop has no H.264 encoder".into()));
@@ -523,11 +591,13 @@ fn video_loop(frames: &Receiver<ScreenFrame>, commands: &Receiver<VideoControl>,
             Err(RecvTimeoutError::Disconnected) => return,
         };
         if let Some((e, track)) = encoder.as_mut() {
+            let started = now();
             match e.encode(&frame) {
-                Ok(encoded) => send_all(source, *track, encoded),
+                Ok(encoded) => send_video(source, *track, encoded, &mut accepted, e),
                 Err(err) => eprintln!("cast: {} failed on a frame: {err}", e.name()),
             }
             sent_at = now();
+            times.add(sent_at.saturating_sub(started), e.name());
         }
         last = Some(frame);
     }
@@ -544,6 +614,8 @@ fn audio_loop(chunks: &Receiver<AudioChunk>, commands: &Receiver<AudioControl>, 
                 Ok(e) => {
                     encoder = Some((e, track));
                     config_sent = false;
+                    // Sound queued during negotiation is stale; start from now.
+                    while chunks.try_recv().is_ok() {}
                 }
                 Err(e) => eprintln!("cast: no AAC encoder, casting without sound: {e}"),
             },
