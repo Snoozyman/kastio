@@ -11,6 +11,7 @@ use tray_icon::menu::{
     CheckMenuItem, Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem, Submenu,
 };
 
+use crate::send::Sound;
 use crate::send::quality::{FRAME_RATES, Resolution};
 use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
 
@@ -27,6 +28,8 @@ pub enum Action {
     SetResolution(Resolution),
     /// Use this frame rate from the next cast on.
     SetFps(u32),
+    /// Take the cast's sound this way from the next cast on.
+    SetSound(Sound),
     EndCast,
     Quit,
 }
@@ -49,6 +52,7 @@ pub struct Tray {
     shown: RefCell<Vec<Target>>,
     resolutions: Vec<(CheckMenuItem, Resolution)>,
     frame_rates: Vec<(CheckMenuItem, u32)>,
+    sounds: Vec<(CheckMenuItem, Sound)>,
     end: MenuItem,
     quit: MenuItem,
 }
@@ -61,7 +65,10 @@ impl Tray {
     /// # Errors
     ///
     /// Returns a message if the desktop has no tray.
-    pub fn new(status: &str, resolution: Resolution, fps: u32) -> Result<Self, String> {
+    pub fn new(
+        status: &str,
+        (resolution, fps, sound): (Resolution, u32, Sound),
+    ) -> Result<Self, String> {
         let status_item = MenuItem::new(status, false, None);
         let cast_to = Submenu::new("Cast screen to", true);
         cast_to
@@ -93,6 +100,14 @@ impl Tray {
         for (item, _) in &frame_rates {
             fps_menu.append(item).map_err(|e| e.to_string())?;
         }
+        let sound_menu = Submenu::new("Sound", true);
+        let sounds: Vec<_> = Sound::ALL
+            .into_iter()
+            .map(|s| (CheckMenuItem::new(s.label(), true, s == sound, None), s))
+            .collect();
+        for (item, _) in &sounds {
+            sound_menu.append(item).map_err(|e| e.to_string())?;
+        }
         let end = MenuItem::new("End cast", false, None);
         let quit = MenuItem::new("Quit Kastio", true, None);
         let menu = Menu::new();
@@ -102,6 +117,7 @@ impl Tray {
             &cast_to,
             &resolution_menu,
             &fps_menu,
+            &sound_menu,
             &end,
             &quit,
         ] {
@@ -122,6 +138,7 @@ impl Tray {
             cast_to,
             resolutions,
             frame_rates,
+            sounds,
             targets: RefCell::new(Vec::new()),
             shown: RefCell::new(Vec::new()),
             end,
@@ -188,6 +205,9 @@ impl Tray {
             }
             if let Some(fps) = pick(&self.frame_rates, &event.id) {
                 return Some(Action::SetFps(fps));
+            }
+            if let Some(sound) = pick(&self.sounds, &event.id) {
+                return Some(Action::SetSound(sound));
             }
         }
         None

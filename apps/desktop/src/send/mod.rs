@@ -5,19 +5,26 @@
 //!
 //! ```text
 //! kastio cast [--tv NAME] [--resolution 720p|1080p|1440p|4k] [--fps 30|60]
+//!             [--sound output|mirror]
 //!                           one cast, until Ctrl-C, SIGTERM or the TV ends it
 //! kastio cast --list        the TVs found on the network
 //! ```
 //!
-//! Without `--resolution` and `--fps`, the choice saved from the tray is used.
+//! Without `--resolution`, `--fps` and `--sound`, the choice saved from the
+//! tray is used. `--sound output` (the default) adds an output device named
+//! after the TV and makes it the default while the cast runs; `--sound
+//! mirror` copies whatever the current output plays.
 //!
 //! Like the player, one cast is one process: the tray starts `kastio cast`
 //! and ends it with SIGTERM. The sender listens and the TV dials in.
 
 mod capture;
+mod default_sink;
 mod encode;
 pub mod quality;
 pub mod saved;
+
+pub use capture::Sound;
 
 use std::net::{IpAddr, Ipv4Addr, UdpSocket};
 use std::process::ExitCode;
@@ -41,8 +48,8 @@ type Result<T = ()> = std::result::Result<T, String>;
 
 /// How long the network is searched for TVs.
 const SCAN: Duration = Duration::from_secs(3);
-const USAGE: &str =
-    "usage: kastio cast [--tv NAME] [--resolution 720p|1080p|1440p|4k] [--fps 30|60] [--list]";
+const USAGE: &str = "usage: kastio cast [--tv NAME] [--resolution 720p|1080p|1440p|4k] \
+                     [--fps 30|60] [--sound output|mirror] [--list]";
 const AUDIO_BITRATE: u32 = 128_000;
 /// How long the cast waits for PipeWire to report the screen's real size.
 const SIZE_WAIT: Duration = Duration::from_secs(2);
@@ -58,6 +65,7 @@ struct Args {
     list: bool,
     resolution: Option<Resolution>,
     fps: Option<u32>,
+    sound: Option<Sound>,
 }
 
 fn parse_args(args: impl Iterator<Item = String>) -> Result<Args> {
@@ -83,6 +91,11 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Args> {
                 parsed.fps = Some(
                     parse_fps(&v).ok_or_else(|| format!("unsupported frame rate {v}\n{USAGE}"))?,
                 );
+            }
+            "--sound" => {
+                let v = value()?;
+                parsed.sound =
+                    Some(Sound::parse(&v).ok_or_else(|| format!("unknown sound {v}\n{USAGE}"))?);
             }
             other => return Err(format!("unknown argument {other}\n{USAGE}")),
         }
@@ -291,7 +304,8 @@ async fn cast(args: Args) -> Result {
     let device = choose(&devices, args.tv.as_deref(), saved.last.as_deref())?.clone();
     eprintln!("cast: casting to {} at {}", device.name, device.host);
 
-    let capture = capture::start(saved.restore_token.as_deref())
+    let sound = args.sound.unwrap_or_else(|| saved.sound());
+    let capture = capture::start(saved.restore_token.as_deref(), sound, &device.name)
         .await
         .map_err(|e| e.to_string())?;
     if capture.restore_token.is_some() {
@@ -747,6 +761,17 @@ mod tests {
             (args.resolution, args.fps),
             (Some(Resolution::P720), Some(60))
         );
+    }
+
+    #[test]
+    fn parse_args_reads_the_sound_choice() {
+        let args = parse(&["--sound", "mirror"]).expect("args");
+        assert_eq!(args.sound, Some(Sound::Mirror));
+    }
+
+    #[test]
+    fn parse_args_rejects_an_unknown_sound_choice() {
+        assert!(parse(&["--sound", "speakers"]).is_err());
     }
 
     #[test]

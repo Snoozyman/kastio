@@ -10,6 +10,7 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
+use super::Sound;
 use super::quality::{DEFAULT_FPS, FRAME_RATES, Resolution};
 
 /// One TV the user has allowed this sender on.
@@ -39,6 +40,9 @@ pub struct Saved {
     /// The frame rate picked in the tray.
     #[serde(default)]
     pub fps: Option<u32>,
+    /// Where the cast's sound comes from, as its key ("output").
+    #[serde(default)]
+    pub sound: Option<String>,
 }
 
 fn path() -> Option<PathBuf> {
@@ -65,6 +69,15 @@ impl Saved {
         self.fps
             .filter(|fps| FRAME_RATES.contains(fps))
             .unwrap_or(DEFAULT_FPS)
+    }
+
+    /// The saved sound choice, or the default for a missing or unknown one.
+    #[must_use]
+    pub fn sound(&self) -> Sound {
+        self.sound
+            .as_deref()
+            .and_then(Sound::parse)
+            .unwrap_or_default()
     }
 
     /// What was saved, or nothing if the file is missing or unreadable.

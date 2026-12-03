@@ -121,6 +121,7 @@ async fn cast_screen(
                 }
                 Some(Action::SetResolution(r)) => remember(|s| s.resolution = Some(r.key().into())),
                 Some(Action::SetFps(fps)) => remember(|s| s.fps = Some(fps)),
+                Some(Action::SetSound(sound)) => remember(|s| s.sound = Some(sound.key().into())),
                 Some(Action::CastTo(_)) | None => {}
             },
         }
@@ -152,7 +153,7 @@ pub fn run(name: Option<String>) -> ExitCode {
     };
     // Without a tray (a desktop without one) the app still works from a terminal.
     let saved = Saved::load();
-    let tray = Tray::new("Starting", saved.resolution(), saved.fps())
+    let tray = Tray::new("Starting", (saved.resolution(), saved.fps(), saved.sound()))
         .map_err(|e| eprintln!("kastio: no tray icon: {e}"))
         .ok();
     let tray = tray.as_ref();
@@ -198,6 +199,7 @@ pub fn run(name: Option<String>) -> ExitCode {
                         Some(Action::CastTo(id)) => break Start::Screen(id),
                         Some(Action::SetResolution(r)) => remember(|s| s.resolution = Some(r.key().into())),
                         Some(Action::SetFps(fps)) => remember(|s| s.fps = Some(fps)),
+                        Some(Action::SetSound(sound)) => remember(|s| s.sound = Some(sound.key().into())),
                         Some(Action::EndCast) | None => {}
                     },
                 }
@@ -289,6 +291,7 @@ async fn play(
                 // Disabled while a cast runs.
                 Some(Action::SetResolution(r)) => remember(|s| s.resolution = Some(r.key().into())),
                 Some(Action::SetFps(fps)) => remember(|s| s.fps = Some(fps)),
+                Some(Action::SetSound(sound)) => remember(|s| s.sound = Some(sound.key().into())),
                 Some(Action::CastTo(_)) | None => {}
             },
         }

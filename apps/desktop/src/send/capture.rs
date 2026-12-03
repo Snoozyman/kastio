@@ -4,6 +4,10 @@
 //! receivers in [`Capture`]; Linux fills them from the ScreenCast desktop
 //! portal and PipeWire, and later platforms only replace [`start`].
 //!
+//! Sound comes one of two ways ([`Sound`]): a PipeWire output device named
+//! after the TV, made the default while the cast runs, or the monitor of
+//! whatever output is the default.
+//!
 //! Frames are timestamped on [`kastio_transport::now`] when PipeWire hands
 //! them over, so they share the clock the session sends on. Both channels are
 //! bounded and dropped into with `try_send`: a slow encoder loses frames, it
@@ -19,6 +23,8 @@ use ashpd::desktop::screencast::{CursorMode, Screencast, SourceType};
 use pipewire as pw;
 use pw::properties::properties;
 use pw::spa;
+
+use super::default_sink::DefaultSink;
 use spa::param::format::{FormatProperties, MediaSubtype, MediaType};
 use spa::param::video::VideoFormat;
 use spa::pod::Pod;
@@ -31,6 +37,52 @@ pub const AUDIO_CHANNELS: u32 = 2;
 const VIDEO_QUEUE: usize = 2;
 /// Sound chunks waiting for the encoder (about 10 ms each); more are dropped.
 const AUDIO_QUEUE: usize = 64;
+
+/// Where the cast's sound comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Sound {
+    /// An output device of its own, the default while the cast runs: sound
+    /// plays only on the TV, and apps can be moved off or onto it.
+    #[default]
+    Output,
+    /// A copy of whatever the default output plays; the computer keeps
+    /// playing it too.
+    Mirror,
+}
+
+impl Sound {
+    /// Every choice, as the tray lists them.
+    pub const ALL: [Self; 2] = [Self::Output, Self::Mirror];
+
+    /// The name used on the command line and in `sender.json`.
+    #[must_use]
+    pub const fn key(self) -> &'static str {
+        match self {
+            Self::Output => "output",
+            Self::Mirror => "mirror",
+        }
+    }
+
+    /// What the tray shows.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Output => "Kastio output device",
+            Self::Mirror => "Mirror current output",
+        }
+    }
+
+    /// Reads a key, in any case. `None` for anything else.
+    #[must_use]
+    pub fn parse(key: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|s| s.key().eq_ignore_ascii_case(key))
+    }
+}
+
+/// The PipeWire node name of the cast's output device.
+const OUTPUT_NODE: &str = "kastio-cast";
 
 /// How a captured picture's bytes are laid out; 4 bytes per pixel.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -119,7 +171,7 @@ impl Capture {
         self.video.take()
     }
 
-    /// Sound from the default output. Handed out once.
+    /// The cast's sound. Handed out once.
     pub fn take_audio(&mut self) -> Option<Receiver<AudioChunk>> {
         self.audio.take()
     }
@@ -142,8 +194,13 @@ impl Drop for Capture {
 }
 
 /// Asks the portal for a screen (silently when `restore_token` is still
-/// valid) and starts capturing it and the default output's sound.
-pub async fn start(restore_token: Option<&str>) -> Result<Capture, CaptureError> {
+/// valid) and starts capturing it and the sound `sound` picks. `device` names
+/// the output device in sound settings.
+pub async fn start(
+    restore_token: Option<&str>,
+    sound: Sound,
+    device: &str,
+) -> Result<Capture, CaptureError> {
     let proxy = Screencast::new().await?;
     let session = proxy.create_session().await?;
     proxy
@@ -170,10 +227,17 @@ pub async fn start(restore_token: Option<&str>) -> Result<Capture, CaptureError>
     let (audio_tx, audio) = sync_channel(AUDIO_QUEUE);
     let (stop, stop_rx) = pw::channel::channel();
     let (started_tx, started) = std::sync::mpsc::channel();
+    let description = format!("{device} (Kastio)");
     let thread = std::thread::Builder::new()
         .name("kastio-capture".into())
         .spawn(move || {
-            let result = run_loop(fd, node, video_tx, audio_tx, &size_tx, stop_rx, &started_tx);
+            let channels = Channels {
+                video: video_tx,
+                audio: audio_tx,
+                size: size_tx,
+            };
+            let sound = (sound, description.as_str());
+            let result = run_loop(fd, node, channels, sound, stop_rx, &started_tx);
             if let Err(e) = result {
                 // The receiver only waits for the first message.
                 let _ = started_tx.send(Err(e));
@@ -300,12 +364,42 @@ fn copy_frame(data: &mut spa::buffer::Data, state: &VideoState) -> Option<(Vec<u
     Some((packed, format))
 }
 
+/// Where the capture loop sends what it captures.
+struct Channels {
+    video: SyncSender<ScreenFrame>,
+    audio: SyncSender<AudioChunk>,
+    size: std::sync::mpsc::Sender<(u32, u32)>,
+}
+
+/// The sound stream's properties for `sound`.
+fn sound_properties(sound: Sound, description: &str) -> pw::properties::PropertiesBox {
+    match sound {
+        Sound::Output => properties! {
+            *pw::keys::MEDIA_TYPE => "Audio",
+            *pw::keys::MEDIA_CLASS => "Audio/Sink",
+            *pw::keys::NODE_NAME => OUTPUT_NODE,
+            *pw::keys::NODE_DESCRIPTION => description,
+            *pw::keys::NODE_LATENCY => "480/48000",
+            // Silence keeps flowing while nothing plays, so the TV's audio
+            // clock keeps running; without this an idle output sends nothing.
+            "node.always-process" => "true",
+            "audio.position" => "FL,FR",
+        },
+        Sound::Mirror => properties! {
+            *pw::keys::MEDIA_TYPE => "Audio",
+            *pw::keys::MEDIA_CATEGORY => "Capture",
+            *pw::keys::MEDIA_ROLE => "Screen",
+            *pw::keys::STREAM_CAPTURE_SINK => "true",
+            *pw::keys::NODE_LATENCY => "480/48000",
+        },
+    }
+}
+
 fn run_loop(
     fd: OwnedFd,
     node: u32,
-    video_tx: SyncSender<ScreenFrame>,
-    audio_tx: SyncSender<AudioChunk>,
-    size_tx: &std::sync::mpsc::Sender<(u32, u32)>,
+    channels: Channels,
+    (sound_choice, description): (Sound, &str),
     stop: pw::channel::Receiver<()>,
     started: &std::sync::mpsc::Sender<Result<(), String>>,
 ) -> Result<(), String> {
@@ -329,7 +423,11 @@ fn run_loop(
         },
     )
     .map_err(text)?;
-    let size_tx = size_tx.clone();
+    let Channels {
+        video: video_tx,
+        audio: audio_tx,
+        size: size_tx,
+    } = channels;
     let _screen_listener = screen
         .add_local_listener_with_user_data(VideoState::default())
         .param_changed(move |_, state, id, param| {
@@ -394,13 +492,7 @@ fn run_loop(
     let sound = pw::stream::StreamBox::new(
         &sound_core,
         "kastio-sound",
-        properties! {
-            *pw::keys::MEDIA_TYPE => "Audio",
-            *pw::keys::MEDIA_CATEGORY => "Capture",
-            *pw::keys::MEDIA_ROLE => "Screen",
-            *pw::keys::STREAM_CAPTURE_SINK => "true",
-            *pw::keys::NODE_LATENCY => "480/48000",
-        },
+        sound_properties(sound_choice, description),
     )
     .map_err(text)?;
     let _sound_listener = sound
@@ -436,28 +528,56 @@ fn run_loop(
         .map_err(text)?;
     let audio_pod = audio_format_pod()?;
     let mut audio_params = [Pod::from_bytes(&audio_pod).ok_or("the audio format does not parse")?];
+    let mut flags = pw::stream::StreamFlags::MAP_BUFFERS | pw::stream::StreamFlags::RT_PROCESS;
+    if sound_choice == Sound::Mirror {
+        // An output device waits for apps to link to it; a mirror links itself.
+        flags |= pw::stream::StreamFlags::AUTOCONNECT;
+    }
     sound
-        .connect(
-            spa::utils::Direction::Input,
-            None,
-            pw::stream::StreamFlags::AUTOCONNECT
-                | pw::stream::StreamFlags::MAP_BUFFERS
-                | pw::stream::StreamFlags::RT_PROCESS,
-            &mut audio_params,
-        )
+        .connect(spa::utils::Direction::Input, None, flags, &mut audio_params)
         .map_err(text)?;
 
+    let default = match sound_choice {
+        Sound::Output => match DefaultSink::claim(&mainloop, &sound_core, OUTPUT_NODE) {
+            Ok(Some(default)) => {
+                eprintln!("sound: \"{description}\" is the default output during the cast");
+                Some(default)
+            }
+            Ok(None) => {
+                eprintln!("sound: no session manager; pick \"{description}\" as the output");
+                None
+            }
+            Err(e) => {
+                eprintln!("sound: could not make \"{description}\" the default output: {e}");
+                None
+            }
+        },
+        Sound::Mirror => None,
+    };
+
     // The receiver may have given up waiting; capture then stops at once.
-    if started.send(Ok(())).is_err() {
-        return Ok(());
+    if started.send(Ok(())).is_ok() {
+        mainloop.run();
     }
-    mainloop.run();
+    if let Some(default) = default {
+        default.restore(&mainloop, &sound_core);
+    }
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sound_parse_reads_keys_in_any_case() {
+        assert_eq!(Sound::parse("Mirror"), Some(Sound::Mirror));
+    }
+
+    #[test]
+    fn sound_parse_rejects_unknown_keys() {
+        assert_eq!(Sound::parse("speakers"), None);
+    }
 
     #[test]
     fn video_format_pod_parses() {
