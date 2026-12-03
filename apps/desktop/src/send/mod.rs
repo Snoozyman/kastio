@@ -320,9 +320,18 @@ async fn cast(args: Args) -> Result {
         sound: args.sound.unwrap_or_else(|| saved.sound()),
         move_playing: args.move_playing.unwrap_or_else(|| saved.move_playing()),
     };
-    let capture = capture::start(saved.restore_token.as_deref(), sound, &device.name)
-        .await
-        .map_err(|e| e.to_string())?;
+    let resolution = args.resolution.unwrap_or_else(|| saved.resolution());
+    let fps = args.fps.unwrap_or_else(|| saved.fps());
+    // Capture that can scale (macOS) delivers no more than the chosen frame.
+    let capture = capture::start(
+        saved.restore_token.as_deref(),
+        sound,
+        &device.name,
+        resolution.frame(),
+        fps,
+    )
+    .await
+    .map_err(|e| e.to_string())?;
     if capture.restore_token.is_some() {
         saved.restore_token.clone_from(&capture.restore_token);
     }
@@ -330,8 +339,6 @@ async fn cast(args: Args) -> Result {
     saved.store();
 
     let screen = capture.screen_size(SIZE_WAIT);
-    let resolution = args.resolution.unwrap_or_else(|| saved.resolution());
-    let fps = args.fps.unwrap_or_else(|| saved.fps());
     let frame = match device.kind {
         DeviceKind::LgTv => tv_frame(resolution, screen),
         DeviceKind::KastioSink => sink_frame(resolution, screen),

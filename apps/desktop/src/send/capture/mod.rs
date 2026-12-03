@@ -2,8 +2,9 @@
 
 //! Screen and sound capture. Everything the sender needs from an OS is a
 //! [`Capture`]: two receivers and the screen size. Each platform supplies
-//! [`start`]; Linux fills it from the ScreenCast desktop portal and PipeWire
-//! ([`linux`]), and macOS has none yet (docs/plan.md).
+//! [`start`]: Linux from the ScreenCast desktop portal and PipeWire
+//! ([`linux`]), macOS from ScreenCaptureKit through a Swift helper process
+//! ([`macos`]).
 //!
 //! Frames are timestamped on [`kastio_transport::now`] when the OS hands them
 //! over, so they share the clock the session sends on. Both channels are
@@ -12,12 +13,16 @@
 
 #[cfg(target_os = "linux")]
 mod linux;
+#[cfg(target_os = "macos")]
+mod macos;
 
 use std::sync::mpsc::Receiver;
 use std::time::Duration;
 
 #[cfg(target_os = "linux")]
 pub use linux::start;
+#[cfg(target_os = "macos")]
+pub use macos::start;
 
 /// The sound format the sender encodes: 48 kHz stereo, as the spec's MVP profile requires.
 pub const AUDIO_RATE: u32 = 48_000;
@@ -81,7 +86,7 @@ pub struct SoundSetup {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(
     not(target_os = "linux"),
-    expect(dead_code, reason = "only Linux captures until macOS capture lands")
+    expect(dead_code, reason = "macOS captures BGRA only")
 )]
 pub enum PixelFormat {
     /// B, G, R, unused.
@@ -133,8 +138,12 @@ pub enum CaptureError {
     #[cfg(target_os = "linux")]
     #[error("pipewire: {0}")]
     PipeWire(String),
+    /// The `kastio-capture` helper failed, or was refused permission.
+    #[cfg(target_os = "macos")]
+    #[error("screen capture: {0}")]
+    Helper(String),
     /// This OS has no screen capture yet.
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     #[error("casting the screen is not supported on this OS yet")]
     Unsupported,
 }
@@ -179,11 +188,13 @@ impl Capture {
 }
 
 /// No screen capture on this OS yet; the sender reports it and stops.
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 pub async fn start(
     _restore_token: Option<&str>,
     _sound: SoundSetup,
     _device: &str,
+    _bounds: (u32, u32),
+    _fps: u32,
 ) -> Result<Capture, CaptureError> {
     Err(CaptureError::Unsupported)
 }

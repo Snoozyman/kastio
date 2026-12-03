@@ -74,8 +74,10 @@ The receiver gate passed; the sender is the next step of the desktop phase.
 A Mac (Apple Silicon, macOS 27) is now available over SSH for building and testing.
 
 - **Order:** the receiver first (phone to Mac), then the sender with ScreenCaptureKit, VideoToolbox H.264 and the system-audio "mirror" sound; a Kastio output device on macOS (Core Audio process taps) comes after that.
-- **Build:** the Linux-only crates (PipeWire, the portal, the KSNI tray) are Linux target dependencies. Capture is split into shared types and a Linux backend; on macOS `kastio cast` reports that casting the screen is not supported yet. The tray pumps winit's event loop on each poll so the menu-bar icon draws while tokio owns the main thread.
+- **Build:** the Linux-only crates (PipeWire, the portal, the KSNI tray) are Linux target dependencies. Capture is split into shared types and a per-OS backend. The tray pumps winit's event loop on each poll so the menu-bar icon draws while tokio owns the main thread.
 - **Gate (receiver):** the phone casts to the Mac app with no manual steps; picture and sound play in a window, the menu-bar icon shows the status, and closing the window ends the cast on the phone. Passed 2026-12-03.
+- **Sender capture (decided 2026-12-03):** a Swift helper process, `kastio-capture` (`apps/desktop/macos/capture/main.swift`), uses ScreenCaptureKit and writes the main display (BGRA, scaled on the GPU to fit the chosen resolution) and the system sound (48 kHz stereo float) to stdout as length-prefixed messages; `send/capture/macos.rs` reads them. This keeps `unsafe` code and third-party capture crates out of the app; a native Swift Mac app is left for when the Mac becomes a product of its own (on the XCFramework and a wider C ABI). `build.rs` compiles the helper with `swiftc` on macOS (Xcode command-line tools required; macOS 13 or later). Sound is always mirrored on macOS for now. H.264 uses FFmpeg's `h264_videotoolbox`, which follows bitrate changes live.
+- **Gate (sender):** on the Mac, pick the TV from the menu bar, allow Screen Recording once, and the screen and system sound play on the LG TV through the native receiver; the latency holds flat for 10 minutes, and ending the cast returns the TV to the app it showed before.
 
 ### Android app
 

@@ -63,11 +63,14 @@ impl Drop for Running {
 
 /// Asks the portal for a screen (silently when `restore_token` is still
 /// valid) and starts capturing it and the sound `sound` picks. `device` names
-/// the output device in sound settings.
+/// the output device in sound settings. The portal sends the screen at its
+/// own size and rate, so `_bounds` and `_fps` are left to the encoder.
 pub async fn start(
     restore_token: Option<&str>,
     sound: SoundSetup,
     device: &str,
+    _bounds: (u32, u32),
+    _fps: u32,
 ) -> Result<Capture, CaptureError> {
     let proxy = Screencast::new().await?;
     let session = proxy.create_session().await?;

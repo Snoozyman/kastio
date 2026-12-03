@@ -3,7 +3,8 @@
 //! H.264 and AAC-LC encoding with FFmpeg for the sender.
 //!
 //! H.264 tries NVENC, then VAAPI on each render node (AMD and Intel, through
-//! [`super::hwenc`]), then libx264 when the FFmpeg build has it (docs/plan.md,
+//! [`super::hwenc`]), then VideoToolbox (macOS), then libx264 when the FFmpeg
+//! build has it (docs/plan.md,
 //! desktop sender). `KASTIO_VIDEO_ENCODER=<name>` tries only that encoder,
 //! for testing one that would otherwise lose to an earlier one. Output is Annex B
 //! with the parameter sets in-band; each keyframe is preceded by a CONFIG
@@ -48,17 +49,20 @@ struct Candidate {
     format: Pixel,
     /// Pictures go through VAAPI surfaces.
     vaapi: bool,
+    /// Keeps the bitrate it opened with; reopened to change it.
+    fixed_rate: bool,
     options: &'static [(&'static str, &'static str)],
 }
 
 /// The environment variable that limits the encoders tried to one.
 const ENCODER_VAR: &str = "KASTIO_VIDEO_ENCODER";
 
-static CANDIDATES: [Candidate; 3] = [
+static CANDIDATES: [Candidate; 4] = [
     Candidate {
         name: "h264_nvenc",
         format: Pixel::YUV420P,
         vaapi: false,
+        fixed_rate: false,
         options: &[
             ("preset", "p1"),
             ("tune", "ull"),
@@ -72,6 +76,7 @@ static CANDIDATES: [Candidate; 3] = [
         name: "h264_vaapi",
         format: Pixel::NV12,
         vaapi: true,
+        fixed_rate: true,
         options: &[
             ("rc_mode", "CBR"),
             // One frame in flight: each picture comes out before the next goes in.
@@ -79,9 +84,21 @@ static CANDIDATES: [Candidate; 3] = [
         ],
     },
     Candidate {
+        name: "h264_videotoolbox",
+        format: Pixel::NV12,
+        vaapi: false,
+        fixed_rate: false,
+        options: &[
+            ("realtime", "1"),
+            // Hardware only: a software fallback would be slower than libx264.
+            ("allow_sw", "0"),
+        ],
+    },
+    Candidate {
         name: "libx264",
         format: Pixel::YUV420P,
         vaapi: false,
+        fixed_rate: false,
         options: &[
             ("preset", "ultrafast"),
             ("tune", "zerolatency"),
@@ -220,7 +237,7 @@ impl VideoEncoder {
     /// FFmpeg's VAAPI encoder keeps the rate it was opened with, so it is
     /// opened again (and starts with a keyframe) when the change is large.
     pub fn set_bitrate(&mut self, bits_per_second: u32) {
-        if self.surfaces.is_none() {
+        if !self.candidate.fixed_rate {
             let rate = usize::try_from(bits_per_second).unwrap_or(usize::MAX);
             self.encoder.set_bit_rate(rate);
             self.encoder.set_max_bit_rate(rate);
@@ -845,6 +862,47 @@ mod tests {
         let Ok(encoder) =
             VideoEncoder::first_of(Some("libx264"), settings_1080p(20_000_000), "high")
         else {
+            return;
+        };
+        let (high, low) = before_and_after_a_cut(encoder);
+        assert!(low * 4 < high, "high {high}, low {low}");
+    }
+
+    /// Needs a Mac; skipped elsewhere.
+    fn videotoolbox(settings: VideoSettings) -> Option<VideoEncoder> {
+        VideoEncoder::first_of(Some("h264_videotoolbox"), settings, "high").ok()
+    }
+
+    #[test]
+    fn videotoolbox_encoder_starts_with_config_then_key_and_keys_on_request() {
+        let Some(mut encoder) = videotoolbox(settings_1080p(8_000_000)) else {
+            return;
+        };
+        let first = encoder.encode(&noisy_1080p(0, 1)).expect("encode");
+        let flags: Vec<_> = first.iter().map(|e| e.flags).collect();
+        assert_eq!(flags, vec![Flags::CONFIG, Flags::KEY]);
+        encoder.encode(&noisy_1080p(1, 34)).expect("encode");
+        encoder.request_keyframe();
+        let next = encoder.encode(&noisy_1080p(2, 67)).expect("encode");
+        assert!(next.iter().any(|e| e.flags == Flags::KEY), "{next:?}");
+    }
+
+    #[test]
+    fn videotoolbox_encoder_opens_the_baseline_profile() {
+        if videotoolbox(settings_1080p(8_000_000)).is_none() {
+            return;
+        }
+        let baseline = VideoEncoder::first_of(
+            Some("h264_videotoolbox"),
+            settings_1080p(8_000_000),
+            "baseline",
+        );
+        assert!(baseline.is_ok(), "baseline failed where high opened");
+    }
+
+    #[test]
+    fn videotoolbox_encoder_follows_a_lower_bitrate() {
+        let Some(encoder) = videotoolbox(settings_1080p(20_000_000)) else {
             return;
         };
         let (high, low) = before_and_after_a_cut(encoder);
