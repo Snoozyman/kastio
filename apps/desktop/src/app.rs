@@ -14,6 +14,7 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::Command;
 
 use crate::ipc::{self, LevelName, PlayerEvent};
+use crate::send::saved::Saved;
 use crate::tray::{Action, Target, Tray};
 
 /// How often the tray menu is checked.
@@ -69,6 +70,13 @@ fn targets(devices: &[Device], own_id: &str) -> Vec<Target> {
     targets.into_iter().map(|(_, t)| t).collect()
 }
 
+/// Saves a choice made in the tray; `kastio cast` reads it at the next cast.
+fn remember(change: impl FnOnce(&mut Saved)) {
+    let mut saved = Saved::load();
+    change(&mut saved);
+    saved.store();
+}
+
 /// Runs `kastio cast --tv ID` and follows it until it exits. End cast and
 /// Quit send SIGTERM, so it says bye and switches the TV back.
 async fn cast_screen(
@@ -111,6 +119,8 @@ async fn cast_screen(
                     terminate(&child);
                     next = Next::Quit;
                 }
+                Some(Action::SetResolution(r)) => remember(|s| s.resolution = Some(r.key().into())),
+                Some(Action::SetFps(fps)) => remember(|s| s.fps = Some(fps)),
                 Some(Action::CastTo(_)) | None => {}
             },
         }
@@ -141,7 +151,8 @@ pub fn run(name: Option<String>) -> ExitCode {
         }
     };
     // Without a tray (a desktop without one) the app still works from a terminal.
-    let tray = Tray::new("Starting")
+    let saved = Saved::load();
+    let tray = Tray::new("Starting", saved.resolution(), saved.fps())
         .map_err(|e| eprintln!("kastio: no tray icon: {e}"))
         .ok();
     let tray = tray.as_ref();
@@ -185,6 +196,8 @@ pub fn run(name: Option<String>) -> ExitCode {
                     _ = poll.tick() => match tray.and_then(Tray::poll) {
                         Some(Action::Quit) => return ExitCode::SUCCESS,
                         Some(Action::CastTo(id)) => break Start::Screen(id),
+                        Some(Action::SetResolution(r)) => remember(|s| s.resolution = Some(r.key().into())),
+                        Some(Action::SetFps(fps)) => remember(|s| s.fps = Some(fps)),
                         Some(Action::EndCast) | None => {}
                     },
                 }
@@ -274,6 +287,8 @@ async fn play(
                     next = Next::Quit;
                 }
                 // Disabled while a cast runs.
+                Some(Action::SetResolution(r)) => remember(|s| s.resolution = Some(r.key().into())),
+                Some(Action::SetFps(fps)) => remember(|s| s.fps = Some(fps)),
                 Some(Action::CastTo(_)) | None => {}
             },
         }

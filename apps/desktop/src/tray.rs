@@ -7,7 +7,11 @@
 
 use std::cell::RefCell;
 
-use tray_icon::menu::{Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem, Submenu};
+use tray_icon::menu::{
+    CheckMenuItem, Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem, Submenu,
+};
+
+use crate::send::quality::{FRAME_RATES, Resolution};
 use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
 
 /// Rendered by `apps/assets/render.sh` from `icon.svg`.
@@ -19,6 +23,10 @@ const ICON_SIZE: u32 = 64;
 pub enum Action {
     /// Cast this screen to the device with this id.
     CastTo(String),
+    /// Use this resolution from the next cast on.
+    SetResolution(Resolution),
+    /// Use this frame rate from the next cast on.
+    SetFps(u32),
     EndCast,
     Quit,
 }
@@ -39,6 +47,8 @@ pub struct Tray {
     /// The submenu's entries, with the device each one casts to.
     targets: RefCell<Vec<(MenuItem, String)>>,
     shown: RefCell<Vec<Target>>,
+    resolutions: Vec<(CheckMenuItem, Resolution)>,
+    frame_rates: Vec<(CheckMenuItem, u32)>,
     end: MenuItem,
     quit: MenuItem,
 }
@@ -51,12 +61,33 @@ impl Tray {
     /// # Errors
     ///
     /// Returns a message if the desktop has no tray.
-    pub fn new(status: &str) -> Result<Self, String> {
+    pub fn new(status: &str, resolution: Resolution, fps: u32) -> Result<Self, String> {
         let status_item = MenuItem::new(status, false, None);
         let cast_to = Submenu::new("Cast screen to", true);
         cast_to
             .append(&MenuItem::new(SEARCHING, false, None))
             .map_err(|e| e.to_string())?;
+        let resolution_menu = Submenu::new("Resolution", true);
+        let resolutions: Vec<_> = Resolution::ALL
+            .into_iter()
+            .map(|r| (CheckMenuItem::new(r.key(), true, r == resolution, None), r))
+            .collect();
+        for (item, _) in &resolutions {
+            resolution_menu.append(item).map_err(|e| e.to_string())?;
+        }
+        let fps_menu = Submenu::new("Frame rate", true);
+        let frame_rates: Vec<_> = FRAME_RATES
+            .into_iter()
+            .map(|f| {
+                (
+                    CheckMenuItem::new(format!("{f} fps"), true, f == fps, None),
+                    f,
+                )
+            })
+            .collect();
+        for (item, _) in &frame_rates {
+            fps_menu.append(item).map_err(|e| e.to_string())?;
+        }
         let end = MenuItem::new("End cast", false, None);
         let quit = MenuItem::new("Quit Kastio", true, None);
         let menu = Menu::new();
@@ -64,6 +95,8 @@ impl Tray {
             &status_item as &dyn tray_icon::menu::IsMenuItem,
             &PredefinedMenuItem::separator(),
             &cast_to,
+            &resolution_menu,
+            &fps_menu,
             &end,
             &quit,
         ] {
@@ -82,6 +115,8 @@ impl Tray {
             icon: tray,
             status: status_item,
             cast_to,
+            resolutions,
+            frame_rates,
             targets: RefCell::new(Vec::new()),
             shown: RefCell::new(Vec::new()),
             end,
@@ -143,7 +178,23 @@ impl Tray {
             if let Some(device) = self.target_for(&event.id) {
                 return Some(Action::CastTo(device));
             }
+            if let Some(resolution) = pick(&self.resolutions, &event.id) {
+                return Some(Action::SetResolution(resolution));
+            }
+            if let Some(fps) = pick(&self.frame_rates, &event.id) {
+                return Some(Action::SetFps(fps));
+            }
         }
         None
     }
+}
+
+/// Checks the clicked entry of a one-of-many submenu and unchecks the rest
+/// (the toolkit toggles a check item on its own); returns its value.
+fn pick<T: Copy>(entries: &[(CheckMenuItem, T)], clicked: &MenuId) -> Option<T> {
+    let value = entries.iter().find(|(item, _)| item.id() == clicked)?.1;
+    for (item, _) in entries {
+        item.set_checked(item.id() == clicked);
+    }
+    Some(value)
 }
