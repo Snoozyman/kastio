@@ -54,7 +54,7 @@ struct Candidate {
 /// The environment variable that limits the encoders tried to one.
 const ENCODER_VAR: &str = "KASTIO_VIDEO_ENCODER";
 
-const CANDIDATES: [Candidate; 3] = [
+static CANDIDATES: [Candidate; 3] = [
     Candidate {
         name: "h264_nvenc",
         format: Pixel::YUV420P,
@@ -116,7 +116,21 @@ pub struct VideoEncoder {
     output: frame::Video,
     /// GPU surfaces `output` is uploaded into, for VAAPI.
     surfaces: Option<HwFrames>,
+    /// What was opened, to open it again at another bitrate (VAAPI).
+    candidate: &'static Candidate,
+    profile: String,
     want_key: bool,
+}
+
+/// VAAPI is reopened for a new bitrate only when it is at least this many
+/// percent away from the current one: a cut (30 or 50 %) applies at once,
+/// while the 5 % raises are gathered into one reopen every few seconds.
+const REOPEN_PERCENT: u64 = 20;
+
+/// True when `wanted` is far enough from `current` to reopen the encoder.
+fn worth_reopening(current: u32, wanted: u32) -> bool {
+    let (current, wanted) = (u64::from(current), u64::from(wanted));
+    current.abs_diff(wanted) * 100 >= current * REOPEN_PERCENT
 }
 
 fn capture_pixel(format: PixelFormat) -> Pixel {
@@ -160,6 +174,8 @@ impl VideoEncoder {
                     return Ok(Self {
                         encoder,
                         surfaces,
+                        candidate,
+                        profile: profile.to_owned(),
                         name: candidate.name,
                         format: candidate.format,
                         settings,
@@ -200,12 +216,37 @@ impl VideoEncoder {
         self.want_key = true;
     }
 
-    /// Follows congestion control; NVENC and libx264 reconfigure on the fly,
-    /// VAAPI keeps the rate it was opened with.
+    /// Follows congestion control. NVENC and libx264 reconfigure on the fly;
+    /// FFmpeg's VAAPI encoder keeps the rate it was opened with, so it is
+    /// opened again (and starts with a keyframe) when the change is large.
     pub fn set_bitrate(&mut self, bits_per_second: u32) {
-        let rate = usize::try_from(bits_per_second).unwrap_or(usize::MAX);
-        self.encoder.set_bit_rate(rate);
-        self.encoder.set_max_bit_rate(rate);
+        if self.surfaces.is_none() {
+            let rate = usize::try_from(bits_per_second).unwrap_or(usize::MAX);
+            self.encoder.set_bit_rate(rate);
+            self.encoder.set_max_bit_rate(rate);
+            self.settings.bitrate = bits_per_second;
+            return;
+        }
+        if !worth_reopening(self.settings.bitrate, bits_per_second) {
+            return;
+        }
+        let settings = VideoSettings {
+            bitrate: bits_per_second,
+            ..self.settings
+        };
+        match open_candidate(self.candidate, settings, &self.profile) {
+            Ok((encoder, surfaces, _)) => {
+                self.encoder = encoder;
+                self.surfaces = surfaces;
+                self.settings = settings;
+                self.want_key = true;
+            }
+            // The old encoder keeps going at its old rate.
+            Err(e) => eprintln!(
+                "video: cannot reopen {} at {bits_per_second}: {e}",
+                self.name
+            ),
+        }
     }
 
     /// Scales and encodes one frame; returns what to send, in order.
@@ -715,6 +756,98 @@ mod tests {
         }
         let baseline = VideoEncoder::first_of(Some("h264_vaapi"), settings, "baseline");
         assert!(baseline.is_ok(), "baseline failed where high opened");
+    }
+
+    /// A 1080p screen of noise that changes every frame, so every frame costs bits.
+    fn noisy_1080p(seed: u32, ms: u64) -> ScreenFrame {
+        let mut state = seed.wrapping_mul(2_654_435_761) | 1;
+        let data = (0..1920 * 1080 * 4)
+            .map(|_| {
+                state ^= state << 13;
+                state ^= state >> 17;
+                state ^= state << 5;
+                state.to_le_bytes()[0]
+            })
+            .collect();
+        ScreenFrame {
+            width: 1920,
+            height: 1080,
+            format: PixelFormat::Bgrx,
+            data,
+            captured: Duration::from_millis(ms),
+        }
+    }
+
+    fn settings_1080p(bitrate: u32) -> VideoSettings {
+        VideoSettings {
+            width: 1920,
+            height: 1080,
+            fps: 30,
+            bitrate,
+        }
+    }
+
+    /// Bytes encoded for `frames` noisy frames starting at frame `from`.
+    fn encode_noise(encoder: &mut VideoEncoder, from: u32, frames: u32) -> usize {
+        (from..from + frames)
+            .map(|i| {
+                let out = encoder
+                    .encode(&noisy_1080p(i, u64::from(i) * 33 + 1))
+                    .unwrap_or_else(|e| panic!("frame {i}: {e}"));
+                out.iter().map(|e| e.data.len()).sum::<usize>()
+            })
+            .sum()
+    }
+
+    #[test]
+    fn vaapi_encoder_keeps_encoding_past_its_surface_pool() {
+        let Some(mut encoder) = vaapi(settings_1080p(8_000_000)) else {
+            return;
+        };
+        // Far more frames than the pool holds: surfaces must come back.
+        let bytes = encode_noise(&mut encoder, 0, 120);
+        assert!(bytes > 0);
+    }
+
+    /// Bytes for 30 frames at 20 Mbit/s and for 30 frames after a cut to
+    /// 2 Mbit/s (with time to settle in between).
+    fn before_and_after_a_cut(mut encoder: VideoEncoder) -> (usize, usize) {
+        let high = encode_noise(&mut encoder, 0, 30);
+        let started = std::time::Instant::now();
+        encoder.set_bitrate(2_000_000);
+        eprintln!(
+            "{}: set_bitrate took {:?}",
+            encoder.name(),
+            started.elapsed()
+        );
+        encode_noise(&mut encoder, 30, 15);
+        let low = encode_noise(&mut encoder, 45, 30);
+        eprintln!("{}: {high} bytes before, {low} after", encoder.name());
+        (high, low)
+    }
+
+    #[test]
+    fn vaapi_encoder_follows_a_lower_bitrate() {
+        let Some(encoder) = vaapi(settings_1080p(20_000_000)) else {
+            return;
+        };
+        let (high, low) = before_and_after_a_cut(encoder);
+        assert!(low * 4 < high, "high {high}, low {low}");
+    }
+
+    #[test]
+    fn worth_reopening_takes_a_cut_at_once() {
+        assert!(worth_reopening(10_000_000, 7_000_000));
+    }
+
+    #[test]
+    fn worth_reopening_waits_out_a_single_raise() {
+        assert!(!worth_reopening(10_000_000, 10_500_000));
+    }
+
+    #[test]
+    fn worth_reopening_takes_raises_once_they_add_up() {
+        assert!(worth_reopening(10_000_000, 12_155_063));
     }
 
     #[test]
