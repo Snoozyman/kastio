@@ -16,8 +16,16 @@ use crate::send::quality::{FRAME_RATES, Resolution};
 use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
 
 /// Rendered by `apps/assets/render.sh` from `icon.svg`.
+#[cfg(not(target_os = "macos"))]
 const ICON_RGBA: &[u8] = include_bytes!("../assets/tray-64.rgba");
+#[cfg(not(target_os = "macos"))]
 const ICON_SIZE: u32 = 64;
+/// The macOS menu bar wants a template: the glyph alone, which macOS tints.
+/// Rendered by `apps/assets/render.sh` from `tray-template.svg`.
+#[cfg(target_os = "macos")]
+const ICON_RGBA: &[u8] = include_bytes!("../assets/tray-template-44.rgba");
+#[cfg(target_os = "macos")]
+const ICON_SIZE: u32 = 44;
 
 /// What the user picked in the tray menu.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -138,13 +146,16 @@ impl Tray {
         }
         let icon =
             Icon::from_rgba(ICON_RGBA.to_vec(), ICON_SIZE, ICON_SIZE).map_err(|e| e.to_string())?;
-        let tray = TrayIconBuilder::new()
+        let builder = TrayIconBuilder::new()
             .with_menu(Box::new(menu))
-            .with_icon(icon)
-            .with_title("Kastio")
-            .with_tooltip(status)
-            .build()
-            .map_err(|e| e.to_string())?;
+            .with_tooltip(status);
+        // On macOS the icon is a template, and a title would be text beside
+        // it in the menu bar.
+        #[cfg(target_os = "macos")]
+        let builder = builder.with_icon_templated(icon);
+        #[cfg(not(target_os = "macos"))]
+        let builder = builder.with_icon(icon).with_title("Kastio");
+        let tray = builder.build().map_err(|e| e.to_string())?;
         Ok(Self {
             #[cfg(target_os = "macos")]
             main_loop: RefCell::new(main_loop),

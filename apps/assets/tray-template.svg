@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- The macOS menu-bar icon: the cast symbol from icon.svg alone, black on
+     transparent. macOS uses only its alpha and tints it to match the menu bar. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+  <g fill="#000000">
+    <path d="M3,5h18v11h-6v-2h4V7H5v7h4v2H3z"/>
+    <path d="M12,10l4,4h-3v5h-2v-5H8z"/>
+  </g>
+</svg>

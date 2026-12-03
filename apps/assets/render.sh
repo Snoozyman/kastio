@@ -1,7 +1,7 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Renders the TV receivers' icons and info screen, and the desktop tray
-# icon, from the SVGs here.
+# Renders the TV receivers' icons and info screen, the desktop tray
+# icons and the macOS app icon, from the SVGs here.
 # Needs rsvg-convert (librsvg) and ImageMagick. Run after editing an SVG and
 # commit the outputs.
 set -eu
@@ -20,3 +20,8 @@ magick "$tmp/info.png" -colors 256 -compress RLE BMP3:"$apps/webos-native-receiv
 # The desktop app's tray icon, raw 64x64 RGBA for Icon::from_rgba.
 rsvg-convert -w 64 -h 64 "$here/icon.svg" -o "$tmp/tray.png"
 magick "$tmp/tray.png" -depth 8 RGBA:"$apps/desktop/assets/tray-64.rgba"
+# macOS: the menu-bar template icon (44x44, 22 pt at 2x) and the 1024 px app
+# icon that apps/desktop/macos/make-icns.sh turns into Kastio.icns on a Mac.
+rsvg-convert -w 44 -h 44 "$here/tray-template.svg" -o "$tmp/template.png"
+magick "$tmp/template.png" -depth 8 RGBA:"$apps/desktop/assets/tray-template-44.rgba"
+rsvg-convert -w 1024 -h 1024 "$here/icon-macos.svg" -o "$apps/desktop/macos/AppIcon.png"
