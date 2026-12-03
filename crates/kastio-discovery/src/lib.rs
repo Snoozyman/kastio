@@ -6,6 +6,7 @@
 //! receivers. Bootstrap only; the wire protocol is in `kastio-proto`.
 
 pub mod announce;
+pub mod search;
 
 /// What can go wrong while announcing or serving the launch handshake.
 #[derive(Debug, thiserror::Error)]
@@ -16,6 +17,15 @@ pub enum Error {
     /// A peer sent an HTTP request this server does not accept.
     #[error("bad request: {0}")]
     BadRequest(&'static str),
+    /// A device sent a reply this client cannot read.
+    #[error("bad reply: {0}")]
+    BadReply(&'static str),
+    /// A device answered with something other than success.
+    #[error("refused: {0}")]
+    Refused(String),
+    /// A device did not answer in time.
+    #[error("timed out")]
+    Timeout,
 }
 
 /// Result with this crate's [`Error`].
