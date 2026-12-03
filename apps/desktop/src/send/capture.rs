@@ -705,6 +705,121 @@ mod tests {
         assert!(peak > 0.3, "peak {peak}");
     }
 
+    /// The node a test player's left channel is linked to, from `pw-link -l`.
+    fn linked_to(player: &str) -> Option<String> {
+        let out = std::process::Command::new("pw-link")
+            .arg("-l")
+            .output()
+            .ok()?;
+        let text = String::from_utf8_lossy(&out.stdout).into_owned();
+        let mut sink = None;
+        for line in text.lines() {
+            if !line.starts_with(' ') {
+                sink = line.split(':').next().map(str::to_owned);
+            } else if line.contains(&format!("{player}:output_FL")) {
+                return sink;
+            }
+        }
+        None
+    }
+
+    /// The PipeWire node id of the node named `name`.
+    fn node_id(name: &str) -> Option<String> {
+        let out = std::process::Command::new("pw-cli")
+            .args(["info", name])
+            .output()
+            .ok()?;
+        let text = String::from_utf8_lossy(&out.stdout).into_owned();
+        text.lines()
+            .find_map(|l| l.trim().strip_prefix("id: "))
+            .map(str::to_owned)
+    }
+
+    /// Needs PipeWire, WirePlumber, `pw-play`, `pw-link` and `pw-cli`. Makes
+    /// the cast's output the default for about two seconds; the test player
+    /// plays silence.
+    #[test]
+    #[ignore = "switches the live default output for a moment"]
+    fn a_moved_app_is_back_on_its_output_before_the_cast_output_closes() {
+        const PLAYER: &str = "kastio-test-player";
+        pw::init();
+        let mainloop = pw::main_loop::MainLoopRc::new(None).expect("loop");
+        let context = pw::context::ContextRc::new(&mainloop, None).expect("context");
+        let core = context.connect_rc(None).expect("core");
+        let run = |ms| {
+            let quit = mainloop.clone();
+            let timer = mainloop.loop_().add_timer(move |_| quit.quit());
+            let _ = timer.update_timer(Some(Duration::from_millis(ms)), None);
+            mainloop.run();
+        };
+        let dir = std::env::temp_dir().join(format!("kastio-move-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let silence = dir.join("silence.raw");
+        std::fs::write(&silence, vec![0u8; 48_000 * 4 * 8]).expect("raw");
+        let mut player = std::process::Command::new("pw-play")
+            .args([
+                "--raw",
+                "--rate",
+                "48000",
+                "--channels",
+                "2",
+                "--format",
+                "s16",
+            ])
+            .args(["-P", &format!("{{ node.name={PLAYER} }}")])
+            .arg(&silence)
+            .spawn()
+            .expect("pw-play");
+        run(700);
+        let before = linked_to(PLAYER).expect("player linked");
+        let player_id = node_id(PLAYER).expect("player id");
+
+        let stream = pw::stream::StreamBox::new(
+            &core,
+            "kastio-sound",
+            sound_properties(Sound::Output, "Kastio test"),
+        )
+        .expect("stream");
+        let _listener = stream
+            .add_local_listener_with_user_data(())
+            .process(|stream, ()| {
+                let _ = stream.dequeue_buffer();
+            })
+            .register()
+            .expect("listener");
+        let pod = audio_format_pod().expect("format");
+        let mut params = [Pod::from_bytes(&pod).expect("pod")];
+        stream
+            .connect(
+                spa::utils::Direction::Input,
+                None,
+                sound_flags(Sound::Output),
+                &mut params,
+            )
+            .expect("connect");
+        run(300);
+        let claimed = DefaultSink::claim(&mainloop, &core, OUTPUT_NODE, true)
+            .expect("claim")
+            .expect("default metadata");
+        run(700);
+        let during = linked_to(PLAYER);
+        claimed.restore(&mainloop, &core);
+        let after_restore = linked_to(PLAYER);
+        drop(_listener);
+        drop(stream);
+        run(500);
+        let after_close = linked_to(PLAYER);
+        let same_stream = node_id(PLAYER).as_deref() == Some(player_id.as_str());
+        let _ = player.kill();
+        let _ = player.wait();
+        let _ = std::fs::remove_dir_all(&dir);
+        eprintln!("{before} -> {during:?} -> {after_restore:?} -> {after_close:?}");
+        assert_eq!(during.as_deref(), Some(OUTPUT_NODE));
+        assert_eq!(after_restore.as_deref(), Some(before.as_str()));
+        assert_eq!(after_close.as_deref(), Some(before.as_str()));
+        assert!(same_stream, "the player's stream was replaced");
+    }
+
     #[test]
     fn video_format_pod_parses() {
         let pod = video_format_pod().expect("serialize");
