@@ -328,7 +328,12 @@ pub fn with_tray(
     let tray = TrayMenu::new(status, choices)
         .map_err(|e| eprintln!("kastio: no tray icon: {e}"))
         .ok();
-    run(tray.as_ref())
+    let code = run(tray.as_ref());
+    // Dropping the tray stops KSNI's D-Bus thread, and zbus (in tokio mode)
+    // spawns a task there with no runtime, which panics. The process exits
+    // next, and the panel drops the icon when the D-Bus connection closes.
+    std::mem::forget(tray);
+    code
 }
 
 #[cfg(target_os = "macos")]
