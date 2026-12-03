@@ -1,0 +1,211 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+#
+# Builds every Kastio app and publishes them.
+#
+# A tag vX.Y.Z (set the version first with `cargo xtask version X.Y.Z`)
+# builds everything, creates the GitHub release that the update checks look
+# for, and publishes the webOS Homebrew Channel repository on GitHub Pages.
+# Run by hand (Actions → release → Run workflow), it only builds, and leaves
+# the files as workflow artifacts.
+
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  # Where the update checks and Homebrew Channel find the receivers.
+  PAGES_URL: https://snoozyman.github.io/kastio/
+  # openlgtv/buildroot-nc4, the webOS Homebrew toolchain.
+  WEBOS_TOOLCHAIN_URL: https://github.com/openlgtv/buildroot-nc4/releases/download/2026.08-webos/arm-webos-linux-gnueabi_sdk-buildroot-x86_64.tar.gz
+  WEBOS_TOOLCHAIN_SHA256: 2230a6351e5cce6fcb9d4fdcb4697335f223995401ef969c81744aaeb14c5344
+  WASM_BINDGEN_VERSION: 0.2.130
+  CARGO_NDK_VERSION: 4.1.2
+  ANDROID_NDK_VERSION: 28.2.13676358
+
+jobs:
+  version:
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal
+      - name: The tag matches every app's version
+        if: startsWith(github.ref, 'refs/tags/')
+        run: cargo xtask version --check "$GITHUB_REF_NAME"
+      - id: version
+        run: echo "version=$(cargo xtask version)" >> "$GITHUB_OUTPUT"
+
+  linux:
+    needs: version
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal
+      - name: Build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            clang libclang-dev pkg-config \
+            libavcodec-dev libavformat-dev libavutil-dev libswscale-dev libswresample-dev \
+            libpipewire-0.3-dev libspa-0.2-dev libasound2-dev libpulse-dev
+      - run: cargo build --release --locked -p kastio-desktop
+      - name: Tarball
+        run: |
+          name="kastio-${{ needs.version.outputs.version }}-linux-x86_64"
+          mkdir -p "dist/$name"
+          cp target/release/kastio "dist/$name/"
+          cp apps/LICENSE "dist/$name/LICENSE"
+          tar -C dist -czf "dist/$name.tar.gz" "$name"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: dist/*.tar.gz
+          if-no-files-found: error
+
+  webos:
+    needs: version
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/webos-receiver/package-lock.json
+      - run: rustup toolchain install stable --profile minimal --target wasm32-unknown-unknown,armv7-unknown-linux-gnueabi
+      - run: cargo install wasm-bindgen-cli --version "$WASM_BINDGEN_VERSION" --locked
+      - name: webOS toolchain
+        run: |
+          curl -fsSL -o toolchain.tar.gz "$WEBOS_TOOLCHAIN_URL"
+          echo "$WEBOS_TOOLCHAIN_SHA256  toolchain.tar.gz" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/webos"
+          tar -xzf toolchain.tar.gz -C "$RUNNER_TEMP/webos"
+          rm toolchain.tar.gz
+          toolchain="$RUNNER_TEMP/webos/arm-webos-linux-gnueabi_sdk-buildroot"
+          "$toolchain/relocate-sdk.sh"
+          echo "KASTIO_WEBOS_TOOLCHAIN=$toolchain" >> "$GITHUB_ENV"
+      - name: The TV's glibc
+        env:
+          PASSPHRASE: ${{ secrets.KASTIO_WEBOS_SYSROOT_PASSPHRASE }}
+        run: |
+          umask 077
+          printf '%s' "$PASSPHRASE" > "$RUNNER_TEMP/passphrase"
+          .github/webos-sysroot.sh "$RUNNER_TEMP/passphrase" "$KASTIO_WEBOS_TOOLCHAIN" "$RUNNER_TEMP/webos-sysroot"
+          rm "$RUNNER_TEMP/passphrase"
+          echo "KASTIO_WEBOS_SYSROOT_LIB=$RUNNER_TEMP/webos-sysroot" >> "$GITHUB_ENV"
+      # Both webOS receivers and the Homebrew Channel repository.
+      - run: cargo xtask webos-repo "$PAGES_URL" --source-url "https://github.com/${{ github.repository }}"
+      - run: cargo xtask tizen
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tv
+          path: |
+            dist/*.ipk
+            dist/*.wgt
+          if-no-files-found: error
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist/webos-repo
+
+  android:
+    needs: version
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: gradle
+      - run: rustup toolchain install stable --profile minimal --target aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
+      - run: cargo install cargo-ndk --version "$CARGO_NDK_VERSION" --locked
+      - name: Android NDK
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$ANDROID_NDK_VERSION" > /dev/null
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$ANDROID_NDK_VERSION" >> "$GITHUB_ENV"
+      - name: Signed APK
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KASTIO_KEYSTORE_BASE64 }}
+          KASTIO_KEYSTORE_PASSWORD: ${{ secrets.KASTIO_KEYSTORE_PASSWORD }}
+          KASTIO_KEY_PASSWORD: ${{ secrets.KASTIO_KEY_PASSWORD }}
+          KASTIO_KEY_ALIAS: kastio
+        run: |
+          umask 077
+          export KASTIO_KEYSTORE="$RUNNER_TEMP/kastio-release.jks"
+          printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$KASTIO_KEYSTORE"
+          cargo xtask android-release
+          rm "$KASTIO_KEYSTORE"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android
+          path: dist/*.apk
+          if-no-files-found: error
+
+  macos:
+    needs: version
+    # Apple silicon, with Homebrew in /opt/homebrew as `cargo xtask macos`
+    # expects.
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal
+      - run: brew install ffmpeg pkg-config
+      # Signed ad hoc: no Apple account. macOS may ask again for Screen
+      # Recording after an update, as the signature changes.
+      - run: cargo xtask macos
+        env:
+          KASTIO_SIGN_IDENTITY: "-"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos
+          path: dist/macos/*.dmg
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: [version, linux, webos, android, macos]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: files
+          pattern: "{linux,tv,android,macos}"
+          merge-multiple: true
+      - name: GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ls -la files
+          (cd files && sha256sum * > SHA256SUMS)
+          gh release create "$GITHUB_REF_NAME" files/* \
+            --repo "${{ github.repository }}" \
+            --title "Kastio ${{ needs.version.outputs.version }}" \
+            --generate-notes
+
+  pages:
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: [webos, release]
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@v4

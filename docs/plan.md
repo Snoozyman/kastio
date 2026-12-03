@@ -89,6 +89,15 @@ Samsung TVs become a second target. The approach follows quefy's Tizen app, but 
 - **Launch (phases S2 and S3, verify):** the senders find Samsung TVs over SSDP and start the receiver through the TV's remote-control WebSocket API (`wss://<tv>:8002/api/v2/channels/samsung.remote.control`, approved once on the TV, which returns a token the sender keeps), sending `ed.apps.launch` with `action_type` `DEEP_LINK` and the launch parameters as `metaTag`. The receiver reads them from the app control's `PAYLOAD`. All of this comes from community implementations and Samsung forum posts, not documentation, and reports differ by year and firmware; it sits behind a small interface so a different launch path can replace it. S2 is the desktop sender (Rust, in `crates/kastio-discovery`), S3 the Android app.
 - **Gate:** none can be run here. The user, or anyone with a 2022 or newer Samsung TV, installs the `.wgt`, casts from the phone or the desktop, and reports what happens.
 
+### Scope change: releases and update checks (approved 2026-12-03)
+
+Kastio is published from the public GitHub repository `Snoozyman/kastio`.
+
+- **One version** for every app, set with `cargo xtask version <x.y.z>`; the Android `versionCode` is `major * 10000 + minor * 100 + patch`.
+- **Release workflow** (`.github/workflows/release.yml`): a tag `vX.Y.Z` builds the Linux tarball (Ubuntu 24.04), the macOS `.dmg` (signed ad hoc, so macOS may ask again for Screen Recording after an update), the signed `foss` APK, both webOS `.ipk` files and the Samsung `.wgt`, and attaches them to a GitHub release. The webOS Homebrew Channel repository goes to GitHub Pages at `https://snoozyman.github.io/kastio/`. Run by hand, the workflow only builds.
+- **Secrets:** the APK key (`KASTIO_KEYSTORE_BASE64`, `KASTIO_KEYSTORE_PASSWORD`, `KASTIO_KEY_PASSWORD`) and the passphrase of `.github/webos-sysroot.tar.xz.gpg` (`KASTIO_WEBOS_SYSROOT_PASSPHRASE`), the TV's glibc that the native receiver links against. It is too large for a secret, so it is committed encrypted.
+- **Update checks:** the desktop app (tray) and the Android `foss` build (settings) ask GitHub at most once a day for the latest release, through the redirect of `/releases/latest`, and offer the release page when it is newer. A switch turns it off. The Play build leaves updates to the store; the TVs get them from Homebrew Channel.
+
 ### Android app
 
 The app has two surfaces and nothing else: a tile in the Quick Settings panel, where the built-in cast button lives, and one settings screen.
