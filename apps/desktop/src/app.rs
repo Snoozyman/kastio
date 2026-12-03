@@ -217,7 +217,11 @@ pub fn run(name: Option<String>) -> ExitCode {
         name.clone(),
         "Kastio desktop".into(),
     );
-    let runtime = match tokio::runtime::Builder::new_current_thread()
+    // D-Bus (zbus, in tokio mode for the portals) runs its tasks on this
+    // runtime, and the tray connects to D-Bus before `block_on` starts, so
+    // the runtime needs threads of its own and must be entered first.
+    let runtime = match tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
         .enable_all()
         .build()
     {
@@ -227,6 +231,7 @@ pub fn run(name: Option<String>) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    let _entered = runtime.enter();
     // Without a tray (a desktop without one) the app still works from a terminal.
     let saved = Saved::load();
     let choices = tray::Choices {
