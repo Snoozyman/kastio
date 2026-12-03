@@ -220,18 +220,22 @@ pub fn run(name: Option<String>) -> ExitCode {
     // D-Bus (zbus, in tokio mode for the portals) runs its tasks on this
     // runtime, and the tray connects to D-Bus before `block_on` starts, so
     // the runtime needs threads of its own and must be entered first.
-    let runtime = match tokio::runtime::Builder::new_multi_thread()
-        .worker_threads(2)
-        .enable_all()
-        .build()
-    {
-        Ok(rt) => rt,
-        Err(e) => {
-            eprintln!("kastio: no runtime: {e}");
-            return ExitCode::FAILURE;
-        }
-    };
-    let entered = runtime.enter();
+    // It is leaked: it lives until the process exits, as shutting it down
+    // would end the tray's D-Bus tasks under KSNI, which then panics (see
+    // `tray::with_tray`). On macOS the app also runs it from another thread.
+    let runtime: &'static tokio::runtime::Runtime =
+        match tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+        {
+            Ok(rt) => Box::leak(Box::new(rt)),
+            Err(e) => {
+                eprintln!("kastio: no runtime: {e}");
+                return ExitCode::FAILURE;
+            }
+        };
+    let _entered = runtime.enter();
     // Without a tray (a desktop without one) the app still works from a terminal.
     let saved = Saved::load();
     let choices = tray::Choices {
@@ -241,19 +245,13 @@ pub fn run(name: Option<String>) -> ExitCode {
         move_playing: saved.move_playing(),
         check_updates: saved.check_updates(),
     };
-    let rt = &runtime;
-    let code = tray::with_tray("Starting", choices, move |tray| {
+    tray::with_tray("Starting", choices, move |tray| {
         if let Some(t) = tray {
             // A release found by an earlier check, until the next one runs.
             t.set_update(offer(saved.latest_release.as_deref()));
         }
-        run_discoverable(rt, tray, &identity, &name)
-    });
-    // Shutting the runtime down would end the tray's D-Bus tasks under KSNI,
-    // which then panics (see `tray::with_tray`). The process exits next.
-    drop(entered);
-    std::mem::forget(runtime);
-    code
+        run_discoverable(runtime, tray, &identity, &name)
+    })
 }
 
 /// Stays discoverable and runs casts, one at a time, until Quit or Ctrl-C.
