@@ -2,17 +2,19 @@
 
 //! The app process: stays discoverable on the local network and, for each
 //! cast a phone starts, runs a player process (`kastio play`) and follows its
-//! reports. A tray icon shows the status and offers End cast and Quit.
+//! reports. A tray icon shows the status and offers End cast and Quit, and
+//! casts this screen to a TV it finds (`kastio cast`, one process per cast).
 
 use std::process::{ExitCode, Stdio};
 use std::time::Duration;
 
 use kastio_discovery::announce::{Announcer, Identity, SSDP_PORT};
+use kastio_discovery::search::{self, Device, DeviceKind};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::Command;
 
 use crate::ipc::{self, LevelName, PlayerEvent};
-use crate::tray::{Action, Tray};
+use crate::tray::{Action, Target, Tray};
 
 /// How often the tray menu is checked.
 const TRAY_POLL: Duration = Duration::from_millis(100);
@@ -30,6 +32,93 @@ fn host_name() -> String {
 enum Next {
     Wait,
     Quit,
+}
+
+/// What ends the wait while discoverable.
+enum Start {
+    /// A phone launched this sink.
+    Phone(kastio_discovery::Result<String>),
+    /// The user picked a TV in the tray to cast this screen to.
+    Screen(String),
+}
+
+/// How often the tray's list of TVs is refreshed while idle, and how long each search lasts.
+const SEARCH_EVERY: Duration = Duration::from_secs(30);
+const SEARCH_FOR: Duration = Duration::from_secs(3);
+
+/// What the tray offers: LG TVs first, then other Kastio sinks, never this app itself.
+fn targets(devices: &[Device], own_id: &str) -> Vec<Target> {
+    let mut targets: Vec<_> = devices
+        .iter()
+        .filter(|d| d.id != own_id)
+        .map(|d| {
+            let label = match d.kind {
+                DeviceKind::LgTv => d.name.clone(),
+                DeviceKind::KastioSink => format!("{} (Kastio)", d.name),
+            };
+            (
+                d.kind != DeviceKind::LgTv,
+                Target {
+                    id: d.id.clone(),
+                    label,
+                },
+            )
+        })
+        .collect();
+    targets.sort_by(|a, b| (a.0, &a.1.label).cmp(&(b.0, &b.1.label)));
+    targets.into_iter().map(|(_, t)| t).collect()
+}
+
+/// Runs `kastio cast --tv ID` and follows it until it exits. End cast and
+/// Quit send SIGTERM, so it says bye and switches the TV back.
+async fn cast_screen(
+    id: &str,
+    tray: Option<&Tray>,
+    poll: &mut tokio::time::Interval,
+) -> Result<Next, String> {
+    if let Some(t) = tray {
+        t.set_status("Casting the screen");
+        t.set_casting(true);
+    }
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let mut child = Command::new(exe)
+        .args(["cast", "--tv", id])
+        .stdin(Stdio::null())
+        .kill_on_drop(true)
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    let terminate = |child: &tokio::process::Child| {
+        let pid = child
+            .id()
+            .and_then(|pid| i32::try_from(pid).ok())
+            .and_then(rustix::process::Pid::from_raw);
+        if let Some(pid) = pid {
+            // It may just have exited on its own.
+            let _ = rustix::process::kill_process(pid, rustix::process::Signal::TERM);
+        }
+    };
+    let mut next = Next::Wait;
+    let status = loop {
+        tokio::select! {
+            status = child.wait() => break status.map_err(|e| e.to_string())?,
+            _ = tokio::signal::ctrl_c(), if matches!(next, Next::Wait) => {
+                terminate(&child);
+                next = Next::Quit;
+            }
+            _ = poll.tick() => match tray.and_then(Tray::poll) {
+                Some(Action::EndCast) => terminate(&child),
+                Some(Action::Quit) => {
+                    terminate(&child);
+                    next = Next::Quit;
+                }
+                Some(Action::CastTo(_)) | None => {}
+            },
+        }
+    };
+    if !status.success() {
+        eprintln!("kastio: cast exited with {status}");
+    }
+    Ok(next)
 }
 
 /// Runs until interrupted.
@@ -58,6 +147,8 @@ pub fn run(name: Option<String>) -> ExitCode {
     let tray = tray.as_ref();
     runtime.block_on(async {
         let mut poll = tokio::time::interval(TRAY_POLL);
+        let (found_tx, mut found) = tokio::sync::mpsc::unbounded_channel();
+        let mut search = tokio::time::interval(SEARCH_EVERY);
         loop {
             let announcer = match Announcer::bind(identity.clone(), SSDP_PORT).await {
                 Ok(a) => a,
@@ -71,27 +162,44 @@ pub fn run(name: Option<String>) -> ExitCode {
                 t.set_status(&format!("Discoverable as {name}"));
                 t.set_casting(false);
             }
-            let launch = loop {
+            let start = loop {
                 tokio::select! {
-                    launch = announcer.wait_for_launch() => break launch,
+                    launch = announcer.wait_for_launch() => break Start::Phone(launch),
                     _ = tokio::signal::ctrl_c() => return ExitCode::SUCCESS,
-                    _ = poll.tick() => {
-                        if tray.and_then(Tray::poll) == Some(Action::Quit) {
-                            return ExitCode::SUCCESS;
+                    // Only with a tray: the terminal has `kastio cast`.
+                    _ = search.tick(), if tray.is_some() => {
+                        let tx = found_tx.clone();
+                        tokio::spawn(async move {
+                            match search::scan(SEARCH_FOR).await {
+                                // The app is gone if nobody receives.
+                                Ok(devices) => { let _ = tx.send(devices); }
+                                Err(e) => eprintln!("kastio: cannot search for TVs: {e}"),
+                            }
+                        });
+                    }
+                    Some(devices) = found.recv() => {
+                        if let Some(t) = tray {
+                            t.set_targets(&targets(&devices, &identity.uuid));
                         }
                     }
+                    _ = poll.tick() => match tray.and_then(Tray::poll) {
+                        Some(Action::Quit) => return ExitCode::SUCCESS,
+                        Some(Action::CastTo(id)) => break Start::Screen(id),
+                        Some(Action::EndCast) | None => {}
+                    },
                 }
             };
             // Not discoverable while a cast runs: one cast at a time.
             drop(announcer);
-            let launch = match launch {
-                Ok(json) => json,
-                Err(e) => {
+            let result = match start {
+                Start::Phone(Ok(launch)) => play(&launch, tray, &mut poll).await,
+                Start::Phone(Err(e)) => {
                     eprintln!("kastio: launch failed: {e}");
                     continue;
                 }
+                Start::Screen(id) => cast_screen(&id, tray, &mut poll).await,
             };
-            match play(&launch, tray, &mut poll).await {
+            match result {
                 Ok(Next::Wait) => {}
                 Ok(Next::Quit) => return ExitCode::SUCCESS,
                 Err(e) => eprintln!("kastio: player failed: {e}"),
@@ -165,7 +273,8 @@ async fn play(
                     let _ = stdin.write_all(format!("{}\n", ipc::END).as_bytes()).await;
                     next = Next::Quit;
                 }
-                None => {}
+                // Disabled while a cast runs.
+                Some(Action::CastTo(_)) | None => {}
             },
         }
     }
@@ -174,4 +283,34 @@ async fn play(
         eprintln!("kastio: player exited with {status}");
     }
     Ok(next)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn device(id: &str, name: &str, kind: DeviceKind) -> Device {
+        Device {
+            id: id.into(),
+            kind,
+            name: name.into(),
+            model: None,
+            host: std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
+            location: String::new(),
+        }
+    }
+
+    #[test]
+    fn targets_list_tvs_first_and_leave_out_this_app() {
+        let devices = [
+            device("uuid:me", "desk", DeviceKind::KastioSink),
+            device("uuid:laptop", "laptop", DeviceKind::KastioSink),
+            device("uuid:tv", "Living Room", DeviceKind::LgTv),
+        ];
+        let labels: Vec<_> = targets(&devices, "uuid:me")
+            .into_iter()
+            .map(|t| t.label)
+            .collect();
+        assert_eq!(labels, vec!["Living Room", "laptop (Kastio)"]);
+    }
 }

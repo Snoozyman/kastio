@@ -1556,6 +1556,7 @@ dependencies = [
  "kastio-transport",
  "pipewire",
  "pollster",
+ "rustix 1.1.6",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
