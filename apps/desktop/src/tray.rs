@@ -70,7 +70,12 @@ impl Tray {
         let resolution_menu = Submenu::new("Resolution", true);
         let resolutions: Vec<_> = Resolution::ALL
             .into_iter()
-            .map(|r| (CheckMenuItem::new(r.key(), true, r == resolution, None), r))
+            .map(|r| {
+                (
+                    CheckMenuItem::new(r.label(), true, r == resolution, None),
+                    r,
+                )
+            })
             .collect();
         for (item, _) in &resolutions {
             resolution_menu.append(item).map_err(|e| e.to_string())?;

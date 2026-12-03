@@ -4,7 +4,7 @@
 //! Kastio sink), the way the phone does.
 //!
 //! ```text
-//! kastio cast [--tv NAME] [--resolution 720p|1080p] [--fps 30|60]
+//! kastio cast [--tv NAME] [--resolution 720p|1080p|1440p|4k] [--fps 30|60]
 //!                           one cast, until Ctrl-C, SIGTERM or the TV ends it
 //! kastio cast --list        the TVs found on the network
 //! ```
@@ -42,7 +42,7 @@ type Result<T = ()> = std::result::Result<T, String>;
 /// How long the network is searched for TVs.
 const SCAN: Duration = Duration::from_secs(3);
 const USAGE: &str =
-    "usage: kastio cast [--tv NAME] [--resolution 720p|1080p] [--fps 30|60] [--list]";
+    "usage: kastio cast [--tv NAME] [--resolution 720p|1080p|1440p|4k] [--fps 30|60] [--list]";
 const AUDIO_BITRATE: u32 = 128_000;
 const TARGET_DELAY_MS: u64 = 40;
 /// A still screen sends no frames; the last one is sent again this often.

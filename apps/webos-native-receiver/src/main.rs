@@ -35,12 +35,15 @@ const DEFAULT_APP_ID: &str = "app.kastio.receiver.native";
 
 fn sink_config(params: &LaunchParams) -> Result<Config, String> {
     let target = uri::parse(&params.uri).map_err(|e| e.to_string())?;
+    // Up to 4K for desktop sources (spec, approved 2026-12-03); phones
+    // advertise 1080p, which select keeps. The display area stays the
+    // 1920x1080 UI plane; the hardware scales the picture into it.
     let video = |profile: &str| VideoCapability {
         codec: "h264".into(),
         profile: Some(profile.into()),
         level: None,
-        max_width: 1920,
-        max_height: 1080,
+        max_width: 3840,
+        max_height: 2160,
         max_fps: 60,
     };
     Ok(Config {

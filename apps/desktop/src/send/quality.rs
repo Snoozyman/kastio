@@ -19,11 +19,15 @@ pub enum Resolution {
     /// 1920x1080, the spec's default.
     #[default]
     P1080,
+    /// 2560x1440; needs the native receiver to decode above 1080p.
+    P1440,
+    /// 3840x2160; helps only from a screen that large.
+    P2160,
 }
 
 impl Resolution {
     /// Every choice, smallest first, as the tray lists them.
-    pub const ALL: [Self; 2] = [Self::P720, Self::P1080];
+    pub const ALL: [Self; 4] = [Self::P720, Self::P1080, Self::P1440, Self::P2160];
 
     /// The name used on the command line, in the tray and in `sender.json`.
     #[must_use]
@@ -31,6 +35,8 @@ impl Resolution {
         match self {
             Self::P720 => "720p",
             Self::P1080 => "1080p",
+            Self::P1440 => "1440p",
+            Self::P2160 => "4k",
         }
     }
 
@@ -40,12 +46,28 @@ impl Resolution {
         match self {
             Self::P720 => (1280, 720),
             Self::P1080 => (1920, 1080),
+            Self::P1440 => (2560, 1440),
+            Self::P2160 => (3840, 2160),
         }
     }
 
-    /// Reads a key; `None` for anything else.
+    /// What the tray shows.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::P2160 => "4K",
+            other => other.key(),
+        }
+    }
+
+    /// Reads a key, in any case; "2160p" also means 4K. `None` for anything else.
     #[must_use]
     pub fn parse(key: &str) -> Option<Self> {
+        let key = if key.eq_ignore_ascii_case("2160p") {
+            "4k"
+        } else {
+            key
+        };
         Self::ALL
             .into_iter()
             .find(|r| r.key().eq_ignore_ascii_case(key))
@@ -101,6 +123,9 @@ pub fn sink_frame(chosen: Resolution, screen: Option<(u32, u32)>) -> (u32, u32) 
     fit_screen(screen, bounds)
 }
 
+/// Above this the local network is the limit, not the picture.
+const MAX_BITRATE: u32 = 50_000_000;
+
 /// The spec's limits at 1080p30, scaled with the pixel count and, more
 /// gently, the frame rate: motion between 60 fps frames is half as large.
 #[must_use]
@@ -118,9 +143,9 @@ pub fn bitrate_limits(frame: (u32, u32), fps: u32) -> BitrateLimits {
             * 1000
     };
     BitrateLimits {
-        start: scale(base.start).max(base.min),
+        start: scale(base.start).clamp(base.min, MAX_BITRATE),
         min: base.min,
-        max: scale(base.max).max(base.min),
+        max: scale(base.max).clamp(base.min, MAX_BITRATE),
     }
 }
 
@@ -131,6 +156,24 @@ mod tests {
     #[test]
     fn resolution_parse_reads_keys_in_any_case() {
         assert_eq!(Resolution::parse("720P"), Some(Resolution::P720));
+    }
+
+    #[test]
+    fn resolution_parse_reads_2160p_as_4k() {
+        assert_eq!(Resolution::parse("2160p"), Some(Resolution::P2160));
+    }
+
+    #[test]
+    fn tv_frame_does_not_upscale_a_1440p_screen_to_4k() {
+        assert_eq!(
+            tv_frame(Resolution::P2160, Some((2560, 1440))),
+            (2560, 1440)
+        );
+    }
+
+    #[test]
+    fn bitrate_limits_stop_at_the_network_ceiling_for_4k60() {
+        assert_eq!(bitrate_limits((3840, 2160), 60).max, MAX_BITRATE);
     }
 
     #[test]
