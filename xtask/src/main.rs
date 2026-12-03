@@ -23,6 +23,8 @@ usage: cargo xtask <task>
 tasks:
   check     fmt, clippy and tests for the whole workspace, header and licence checks
   android   native libraries for all Android ABIs, the AAR and the debug APK
+  android-release
+            as android, plus the signed foss release APK in dist/ (KASTIO_KEYSTORE…)
   webos     WebAssembly module plus the .ipk
   tizen     WebAssembly module plus the unsigned Samsung .wgt in dist/
   webos-native  native receiver for webOS TVs plus its .ipk (needs the webOS toolchain)
@@ -49,6 +51,7 @@ fn main() -> ExitCode {
     let result = match task.as_deref() {
         Some("check") => check(),
         Some("android") => android(),
+        Some("android-release") => android_release(),
         Some("webos") => webos(),
         Some("tizen") => tizen(),
         Some("version") => version::version(&env::args().skip(2).collect::<Vec<_>>()),
@@ -158,6 +161,29 @@ fn android() -> Result {
         "debug APKs in {}",
         app.join("app/build/outputs/apk").display()
     );
+    Ok(())
+}
+
+/// Builds everything `android` does, then the signed `foss` release APK into
+/// `dist/Kastio-<version>-android.apk`. The signing key comes from
+/// `KASTIO_KEYSTORE` (a path), `KASTIO_KEYSTORE_PASSWORD`, `KASTIO_KEY_ALIAS`
+/// and optionally `KASTIO_KEY_PASSWORD`.
+fn android_release() -> Result {
+    if env::var_os("KASTIO_KEYSTORE").is_none() {
+        return Err("set KASTIO_KEYSTORE and its passwords to sign the release APK".into());
+    }
+    android()?;
+    let app = root().join("apps/android-sender");
+    gradle(&app, &[":app:assembleFossRelease"])?;
+    let built = app.join("app/build/outputs/apk/foss/release/app-foss-release.apk");
+    if !built.exists() {
+        return Err(format!("no signed APK at {}", built.display()).into());
+    }
+    let dist = root().join("dist");
+    fs::create_dir_all(&dist)?;
+    let out = dist.join(format!("Kastio-{}-android.apk", version::current()?));
+    fs::copy(&built, &out)?;
+    println!("{}", out.display());
     Ok(())
 }
 

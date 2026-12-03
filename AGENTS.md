@@ -124,6 +124,7 @@ Dependencies point downward only: apps → bindings → crates → `kastio-proto
 ```
 cargo xtask check      fmt, clippy, tests, kastio.h freshness, C smoke test (ASan), licences
 cargo xtask android    native libraries for all ABIs, the AAR and the debug APK (with lint)
+cargo xtask android-release  signed foss release APK in dist/ (KASTIO_KEYSTORE, KASTIO_KEYSTORE_PASSWORD, KASTIO_KEY_ALIAS)
 cargo xtask webos      WebAssembly module plus the .ipk
 cargo xtask tizen      WebAssembly module plus the unsigned Samsung .wgt
 cargo xtask webos-native  native receiver for webOS TVs plus its .ipk (webOS toolchain required)

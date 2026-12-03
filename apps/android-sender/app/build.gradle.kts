@@ -33,8 +33,23 @@ android {
         }
     }
 
+    // Release builds are signed only when the key is given in the environment,
+    // as the release workflow does (`cargo xtask android-release`). The key
+    // never enters the repository.
+    signingConfigs {
+        System.getenv("KASTIO_KEYSTORE")?.let { keystore ->
+            create("release") {
+                storeFile = file(keystore)
+                storePassword = System.getenv("KASTIO_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("KASTIO_KEY_ALIAS")
+                keyPassword = System.getenv("KASTIO_KEY_PASSWORD") ?: System.getenv("KASTIO_KEYSTORE_PASSWORD")
+            }
+        }
+    }
+
     buildTypes {
         release {
+            signingConfig = signingConfigs.findByName("release")
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))

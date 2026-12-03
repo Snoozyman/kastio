@@ -76,7 +76,7 @@ pub fn version(args: &[String]) -> Result {
 }
 
 /// The apps' version; an error if any two disagree.
-fn current() -> Result<String> {
+pub fn current() -> Result<String> {
     let root = root();
     let mut found: Vec<(String, &str)> = Vec::new();
     for field in &FIELDS {
