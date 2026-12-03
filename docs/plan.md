@@ -75,7 +75,7 @@ A Mac (Apple Silicon, macOS 27) is now available over SSH for building and testi
 
 - **Order:** the receiver first (phone to Mac), then the sender with ScreenCaptureKit, VideoToolbox H.264 and the system-audio "mirror" sound; a Kastio output device on macOS (Core Audio process taps) comes after that.
 - **Build:** the Linux-only crates (PipeWire, the portal, the KSNI tray) are Linux target dependencies. Capture is split into shared types and a Linux backend; on macOS `kastio cast` reports that casting the screen is not supported yet. The tray pumps winit's event loop on each poll so the menu-bar icon draws while tokio owns the main thread.
-- **Gate (receiver):** the phone casts to the Mac app with no manual steps; picture and sound play in a window, the menu-bar icon shows the status, and closing the window ends the cast on the phone.
+- **Gate (receiver):** the phone casts to the Mac app with no manual steps; picture and sound play in a window, the menu-bar icon shows the status, and closing the window ends the cast on the phone. Passed 2026-12-03.
 
 ### Android app
 
