@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+[Desktop Entry]
+Type=Application
+Name=Kastio
+Comment=Cast the screen and sound to a TV
+Exec=kastio
+Icon=kastio
+Terminal=false
+Categories=AudioVideo;Video;
+Keywords=cast;tv;screen;mirror;webos;

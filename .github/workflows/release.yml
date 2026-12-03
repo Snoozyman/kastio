@@ -31,6 +31,10 @@ env:
   WEBOS_TOOLCHAIN_SHA256: 2230a6351e5cce6fcb9d4fdcb4697335f223995401ef969c81744aaeb14c5344
   WASM_BINDGEN_VERSION: 0.2.130
   CARGO_NDK_VERSION: 4.1.2
+  APPIMAGETOOL_URL: https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage
+  APPIMAGETOOL_SHA256: ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0
+  APPIMAGE_RUNTIME_URL: https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-x86_64
+  APPIMAGE_RUNTIME_SHA256: 2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d
   ANDROID_NDK_VERSION: 28.2.13676358
 
 jobs:
@@ -57,21 +61,36 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            clang libclang-dev pkg-config \
-            libavcodec-dev libavformat-dev libavutil-dev libswscale-dev libswresample-dev \
+            clang libclang-dev pkg-config nasm patchelf \
+            libx264-dev libva-dev \
             libpipewire-0.3-dev libspa-0.2-dev libasound2-dev libpulse-dev
-      - run: cargo build --release --locked -p kastio-desktop
-      - name: Tarball
+      # The small FFmpeg the bundle carries, rebuilt when its script changes.
+      - uses: actions/cache@v4
+        id: ffmpeg
+        with:
+          path: ${{ runner.temp }}/ffmpeg
+          key: ffmpeg-ubuntu-24.04-${{ hashFiles('.github/ffmpeg.sh') }}
+      - if: steps.ffmpeg.outputs.cache-hit != 'true'
+        run: .github/ffmpeg.sh "$RUNNER_TEMP/ffmpeg"
+      - name: AppImage tools
         run: |
-          name="kastio-${{ needs.version.outputs.version }}-linux-x86_64"
-          mkdir -p "dist/$name"
-          cp target/release/kastio "dist/$name/"
-          cp apps/LICENSE "dist/$name/LICENSE"
-          tar -C dist -czf "dist/$name.tar.gz" "$name"
+          curl -fsSL -o "$RUNNER_TEMP/appimagetool" "$APPIMAGETOOL_URL"
+          echo "$APPIMAGETOOL_SHA256  $RUNNER_TEMP/appimagetool" | sha256sum -c -
+          curl -fsSL -o "$RUNNER_TEMP/runtime" "$APPIMAGE_RUNTIME_URL"
+          echo "$APPIMAGE_RUNTIME_SHA256  $RUNNER_TEMP/runtime" | sha256sum -c -
+          chmod +x "$RUNNER_TEMP/appimagetool"
+      # The tarball and the AppImage, with the FFmpeg above inside.
+      - run: |
+          export PKG_CONFIG_PATH="$RUNNER_TEMP/ffmpeg/lib/pkgconfig"
+          export KASTIO_APPIMAGETOOL="$RUNNER_TEMP/appimagetool"
+          export KASTIO_APPIMAGE_RUNTIME="$RUNNER_TEMP/runtime"
+          cargo xtask linux
       - uses: actions/upload-artifact@v4
         with:
           name: linux
-          path: dist/*.tar.gz
+          path: |
+            dist/*.tar.gz
+            dist/*.AppImage
           if-no-files-found: error
 
   webos:
