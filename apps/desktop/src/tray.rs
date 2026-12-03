@@ -60,8 +60,10 @@ pub struct TrayMenu {
     icon: TrayIcon,
     status: MenuItem,
     cast_to: Submenu,
-    /// The submenu's entries, with the device each one casts to.
-    targets: RefCell<Vec<(MenuItem, String)>>,
+    /// The submenu's entries in order; the first is the placeholder while no TV is found.
+    entries: RefCell<Vec<MenuItem>>,
+    /// The device each entry casts to, by position.
+    devices: RefCell<Vec<String>>,
     shown: RefCell<Vec<Target>>,
     resolutions: Vec<(CheckMenuItem, Resolution)>,
     frame_rates: Vec<(CheckMenuItem, u32)>,
@@ -85,9 +87,8 @@ impl TrayMenu {
     ) -> Result<Self, String> {
         let status_item = MenuItem::new(status, false, None);
         let cast_to = Submenu::new("Cast screen to", true);
-        cast_to
-            .append(&MenuItem::new(SEARCHING, false, None))
-            .map_err(|e| e.to_string())?;
+        let searching = MenuItem::new(SEARCHING, false, None);
+        cast_to.append(&searching).map_err(|e| e.to_string())?;
         let resolution_menu = Submenu::new("Resolution", true);
         let resolutions: Vec<_> = Resolution::ALL
             .into_iter()
@@ -162,7 +163,8 @@ impl TrayMenu {
             frame_rates,
             sounds,
             move_playing,
-            targets: RefCell::new(Vec::new()),
+            entries: RefCell::new(vec![searching]),
+            devices: RefCell::new(Vec::new()),
             shown: RefCell::new(Vec::new()),
             end,
             quit,
@@ -180,34 +182,46 @@ impl TrayMenu {
         self.cast_to.set_enabled(!casting);
     }
 
-    /// Replaces the "Cast screen to" entries; unchanged lists leave the menu alone.
+    /// Updates the "Cast screen to" entries in place; unchanged lists leave the menu alone.
+    ///
+    /// Entries are retitled rather than rebuilt, and the submenu is never emptied:
+    /// on macOS rebuilding it closes the menu while it is open.
     pub fn set_targets(&self, targets: &[Target]) {
         if *self.shown.borrow() == targets {
             return;
         }
-        while self.cast_to.remove_at(0).is_some() {}
-        let mut entries = self.targets.borrow_mut();
-        entries.clear();
-        if targets.is_empty() {
-            let _ = self
-                .cast_to
-                .append(&MenuItem::new("No TVs found", false, None));
+        let mut entries = self.entries.borrow_mut();
+        let wanted = targets.len().max(1);
+        while entries.len() < wanted {
+            let item = MenuItem::new("", false, None);
+            if self.cast_to.append(&item).is_err() {
+                break;
+            }
+            entries.push(item);
         }
-        for target in targets {
-            let item = MenuItem::new(&target.label, true, None);
-            if self.cast_to.append(&item).is_ok() {
-                entries.push((item, target.id.clone()));
+        while entries.len() > wanted && self.cast_to.remove_at(entries.len() - 1).is_some() {
+            entries.pop();
+        }
+        for (index, item) in entries.iter().enumerate() {
+            if let Some(target) = targets.get(index) {
+                item.set_text(&target.label);
+                item.set_enabled(true);
+            } else {
+                item.set_text(if index == 0 { "No TVs found" } else { "" });
+                item.set_enabled(false);
             }
         }
+        *self.devices.borrow_mut() = targets.iter().map(|t| t.id.clone()).collect();
         *self.shown.borrow_mut() = targets.to_vec();
     }
 
     fn target_for(&self, id: &MenuId) -> Option<String> {
-        self.targets
+        let index = self
+            .entries
             .borrow()
             .iter()
-            .find(|(item, _)| item.id() == id)
-            .map(|(_, device)| device.clone())
+            .position(|item| item.id() == id)?;
+        self.devices.borrow().get(index).cloned()
     }
 
     /// The next menu choice, if any.
