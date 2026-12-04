@@ -1,6 +1,6 @@
 {
   "id": "app.kastio.receiver.native",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "vendor": "Kastio",
   "type": "native",
   "main": "bin/kastio-receiver",
