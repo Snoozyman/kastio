@@ -2,10 +2,12 @@
 
 //! The app process: stays discoverable on the local network and, for each
 //! cast a phone starts, runs a player process (`kastio play`) and follows its
-//! reports. A tray icon shows the status and offers End cast and Quit, and
-//! casts this screen to a TV it finds (`kastio cast`, one process per cast).
+//! reports. A tray icon shows the status and offers End cast, Settings… (the
+//! `kastio settings` window) and Quit, and casts this screen to a TV it finds
+//! (`kastio cast`, one process per cast).
 
 use std::process::{ExitCode, Stdio};
+use std::sync::Mutex;
 use std::time::Duration;
 
 use kastio_discovery::announce::{Announcer, Identity, SSDP_PORT};
@@ -81,33 +83,72 @@ fn targets(devices: &[Device], own_id: &str) -> Vec<Target> {
     targets.into_iter().map(|(_, t)| t).collect()
 }
 
-/// Saves a choice made in the tray; `kastio cast` reads it at the next cast.
+/// Saves a change to `sender.json`.
 fn remember(change: impl FnOnce(&mut Saved)) {
     let mut saved = Saved::load();
     change(&mut saved);
     saved.store();
 }
 
-/// Carries out the tray choices that only change a setting or open a page,
-/// and hands the rest back.
-fn settle(tray: Option<&Tray>, action: Option<Action>) -> Option<Action> {
-    match action? {
-        Action::SetScreen(screen) => remember(|s| s.screen = Some(screen.key().into())),
-        Action::SetResolution(r) => remember(|s| s.resolution = Some(r.key().into())),
-        Action::SetFps(fps) => remember(|s| s.fps = Some(fps)),
-        Action::SetSound(sound) => remember(|s| s.sound = Some(sound.key().into())),
-        Action::SetMovePlaying(on) => remember(|s| s.move_playing = Some(on)),
-        Action::SetCheckUpdates(on) => {
-            remember(|s| {
-                s.check_updates = Some(on);
-                // Turned back on, it checks at the next chance.
-                s.update_checked = None;
-                s.latest_release = None;
-            });
-            if let (false, Some(t)) = (on, tray) {
-                t.set_update(None);
-            }
+/// The settings window while it is open; one at a time.
+static SETTINGS: Mutex<Option<std::process::Child>> = Mutex::new(None);
+
+/// Opens the settings window (`kastio settings`), unless it is open already.
+fn open_settings() {
+    let Ok(mut open) = SETTINGS.lock() else {
+        return;
+    };
+    if let Some(child) = open.as_mut() {
+        if matches!(child.try_wait(), Ok(None)) {
+            return;
         }
+    }
+    let spawned = std::env::current_exe().and_then(|exe| {
+        std::process::Command::new(exe)
+            .arg("settings")
+            .stdin(Stdio::null())
+            .spawn()
+    });
+    match spawned {
+        Ok(child) => *open = Some(child),
+        Err(e) => eprintln!("kastio: cannot open settings: {e}"),
+    }
+}
+
+/// Whether the settings window has closed since the last call.
+fn settings_closed() -> bool {
+    let Ok(mut open) = SETTINGS.lock() else {
+        return false;
+    };
+    let closed = open
+        .as_mut()
+        .is_some_and(|child| !matches!(child.try_wait(), Ok(None)));
+    if closed {
+        *open = None;
+    }
+    closed
+}
+
+/// The update the tray offers: the saved latest release, while update
+/// checks are on.
+fn saved_offer() -> Option<(String, String)> {
+    let saved = Saved::load();
+    if saved.check_updates() {
+        offer(saved.latest_release.as_deref())
+    } else {
+        None
+    }
+}
+
+/// Carries out the tray choices that only open a window or a page, and
+/// hands the rest back. Run on every tray poll, it also picks up an update
+/// setting changed in the settings window once that closes.
+fn settle(tray: Option<&Tray>, action: Option<Action>) -> Option<Action> {
+    if let (true, Some(t)) = (settings_closed(), tray) {
+        t.set_update(saved_offer());
+    }
+    match action? {
+        Action::OpenSettings => open_settings(),
         Action::OpenPage(page) => open_page(&page),
         other => return Some(other),
     }
@@ -238,20 +279,10 @@ pub fn run(name: Option<String>) -> ExitCode {
         };
     let _entered = runtime.enter();
     // Without a tray (a desktop without one) the app still works from a terminal.
-    let saved = Saved::load();
-    let choices = tray::Choices {
-        screen: saved.screen(),
-        can_extend: runtime.block_on(crate::send::can_extend()),
-        resolution: saved.resolution(),
-        fps: saved.fps(),
-        sound: saved.sound(),
-        move_playing: saved.move_playing(),
-        check_updates: saved.check_updates(),
-    };
-    tray::with_tray("Starting", choices, move |tray| {
+    tray::with_tray("Starting", move |tray| {
         if let Some(t) = tray {
             // A release found by an earlier check, until the next one runs.
-            t.set_update(offer(saved.latest_release.as_deref()));
+            t.set_update(saved_offer());
         }
         run_discoverable(runtime, tray, &identity, &name)
     })

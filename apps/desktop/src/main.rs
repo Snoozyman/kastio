@@ -6,6 +6,7 @@
 //! kastio [--name NAME]   the app: discoverable on the local network
 //! kastio play            the player for one cast, started by the app
 //! kastio cast [--tv NAME]   cast this screen to a TV (see `send`)
+//! kastio settings        the settings window, opened from the tray
 //! ```
 //!
 //! The app and the player are separate processes: the player owns a winit
@@ -21,6 +22,7 @@ mod player;
 mod receiver;
 mod render;
 mod send;
+mod settings;
 mod sync;
 mod tray;
 mod update;
@@ -35,6 +37,7 @@ fn main() -> ExitCode {
         match arg.as_str() {
             "play" => return player::run(),
             "cast" => return send::run(args),
+            "settings" => return settings::run(),
             "--name" => name = args.next(),
             other => {
                 eprintln!("kastio: unknown argument {other}\nusage: kastio [--name NAME]");

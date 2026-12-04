@@ -28,6 +28,10 @@ tray-icon = { version = "=0.26.1", default-features = false }
 tokio = { version = "1.54", features = ["rt", "rt-multi-thread", "macros", "time", "sync", "process", "io-util", "signal"] }
 wgpu = "=30.0.1"
 winit = "=0.30.13"
+# The settings window. No bundled fonts: it uses the desktop's own.
+egui = { version = "=0.37.0", default-features = false }
+egui-wgpu = { version = "=0.37.0", default-features = false }
+egui-winit = { version = "=0.37.0", default-features = false, features = ["wayland", "x11"] }
 thiserror = "2"
 rustix = { version = "1.1", default-features = false, features = ["std", "process", "system"] }
 # The update check: HTTPS to GitHub, trusting the system's certificates.

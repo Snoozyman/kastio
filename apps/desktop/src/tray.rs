@@ -1,20 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! The tray icon while the app runs in the background: a status line, a
-//! "Cast screen to" submenu with the TVs found on the network, End cast and
-//! Quit. On Linux it is a StatusNotifierItem over D-Bus (KDE shows these
-//! natively; GNOME needs the AppIndicator extension).
+//! "Cast screen to" submenu with the TVs found on the network, End cast,
+//! Settings… and Quit. The cast choices live in the settings window, as a
+//! tray menu closes on every click. On Linux it is a StatusNotifierItem over
+//! D-Bus (KDE shows these natively; GNOME needs the AppIndicator extension).
 
 use std::cell::RefCell;
 #[cfg(not(target_os = "macos"))]
 use std::process::ExitCode;
 
-use tray_icon::menu::{
-    CheckMenuItem, Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem, Submenu,
-};
-
-use crate::send::quality::{FRAME_RATES, Resolution};
-use crate::send::{Screen, Sound};
+use tray_icon::menu::{Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem, Submenu};
 use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
 
 /// Rendered by `apps/assets/render.sh` from `icon.svg`.
@@ -34,18 +30,8 @@ const ICON_SIZE: u32 = 44;
 pub enum Action {
     /// Cast this screen to the device with this id.
     CastTo(String),
-    /// Mirror a screen or extend to a new display from the next cast on.
-    SetScreen(Screen),
-    /// Use this resolution from the next cast on.
-    SetResolution(Resolution),
-    /// Use this frame rate from the next cast on.
-    SetFps(u32),
-    /// Take the cast's sound this way from the next cast on.
-    SetSound(Sound),
-    /// Whether apps already playing move to the cast's output, from the next cast on.
-    SetMovePlaying(bool),
-    /// Whether to look for a newer release once a day.
-    SetCheckUpdates(bool),
+    /// Open the settings window.
+    OpenSettings,
     /// Open this web page (the newer release).
     OpenPage(String),
     EndCast,
@@ -71,19 +57,13 @@ pub struct TrayMenu {
     /// The device each entry casts to, by position.
     devices: RefCell<Vec<String>>,
     shown: RefCell<Vec<Target>>,
-    /// Empty where the desktop cannot add a display.
-    screens: Vec<(CheckMenuItem, Screen)>,
-    resolutions: Vec<(CheckMenuItem, Resolution)>,
-    frame_rates: Vec<(CheckMenuItem, u32)>,
-    sounds: Vec<(CheckMenuItem, Sound)>,
-    move_playing: CheckMenuItem,
     end: MenuItem,
     /// The app's version, or the newer one to update to; made at the start
     /// and retitled, since adding entries to an open menu closes it on macOS.
     version: MenuItem,
     /// The release page "Update to …" opens, once a newer release is found.
     update_page: RefCell<Option<String>>,
-    check_updates: CheckMenuItem,
+    settings: MenuItem,
     quit: MenuItem,
 }
 
@@ -99,97 +79,27 @@ impl TrayMenu {
     /// # Errors
     ///
     /// Returns a message if the desktop has no tray.
-    pub fn new(
-        status: &str,
-        Choices {
-            screen,
-            can_extend,
-            resolution,
-            fps,
-            sound,
-            move_playing,
-            check_updates,
-        }: Choices,
-    ) -> Result<Self, String> {
+    pub fn new(status: &str) -> Result<Self, String> {
         let status_item = MenuItem::new(status, false, None);
         let cast_to = Submenu::new("Cast screen to", true);
         let searching = MenuItem::new(SEARCHING, false, None);
         cast_to.append(&searching).map_err(|e| e.to_string())?;
-        // Only offered where the desktop can add a display.
-        let screen_menu = Submenu::new("Screen", true);
-        let screens: Vec<_> = if can_extend {
-            Screen::ALL
-                .into_iter()
-                .map(|s| (CheckMenuItem::new(s.label(), true, s == screen, None), s))
-                .collect()
-        } else {
-            Vec::new()
-        };
-        for (item, _) in &screens {
-            screen_menu.append(item).map_err(|e| e.to_string())?;
-        }
-        let resolution_menu = Submenu::new("Resolution", true);
-        let resolutions: Vec<_> = Resolution::ALL
-            .into_iter()
-            .map(|r| {
-                (
-                    CheckMenuItem::new(r.label(), true, r == resolution, None),
-                    r,
-                )
-            })
-            .collect();
-        for (item, _) in &resolutions {
-            resolution_menu.append(item).map_err(|e| e.to_string())?;
-        }
-        let fps_menu = Submenu::new("Frame rate", true);
-        let frame_rates: Vec<_> = FRAME_RATES
-            .into_iter()
-            .map(|f| {
-                (
-                    CheckMenuItem::new(format!("{f} fps"), true, f == fps, None),
-                    f,
-                )
-            })
-            .collect();
-        for (item, _) in &frame_rates {
-            fps_menu.append(item).map_err(|e| e.to_string())?;
-        }
-        let sound_menu = Submenu::new("Sound", true);
-        let sounds: Vec<_> = Sound::ALL
-            .into_iter()
-            .map(|s| (CheckMenuItem::new(s.label(), true, s == sound, None), s))
-            .collect();
-        for (item, _) in &sounds {
-            sound_menu.append(item).map_err(|e| e.to_string())?;
-        }
-        let move_playing =
-            CheckMenuItem::new("Move playing apps to the TV", true, move_playing, None);
-        sound_menu
-            .append_items(&[&PredefinedMenuItem::separator(), &move_playing])
-            .map_err(|e| e.to_string())?;
         let end = MenuItem::new("End cast", false, None);
         let version = MenuItem::new(version_text(), false, None);
-        let check_updates = CheckMenuItem::new("Check for updates", true, check_updates, None);
+        // The choices live in a window: a tray menu closes on every click.
+        let settings = MenuItem::new("Settings…", true, None);
         let quit = MenuItem::new("Quit Kastio", true, None);
         let menu = Menu::new();
-        let separator = PredefinedMenuItem::separator();
-        let mut items: Vec<&dyn tray_icon::menu::IsMenuItem> =
-            vec![&status_item, &separator, &cast_to];
-        if !screens.is_empty() {
-            items.push(&screen_menu);
-        }
-        let separator_2 = PredefinedMenuItem::separator();
-        items.extend([
-            &resolution_menu as &dyn tray_icon::menu::IsMenuItem,
-            &fps_menu,
-            &sound_menu,
+        for item in [
+            &status_item as &dyn tray_icon::menu::IsMenuItem,
+            &PredefinedMenuItem::separator(),
+            &cast_to,
             &end,
-            &separator_2,
+            &settings,
+            &PredefinedMenuItem::separator(),
             &version,
-            &check_updates,
             &quit,
-        ]);
-        for item in items {
+        ] {
             menu.append(item).map_err(|e| e.to_string())?;
         }
         let icon =
@@ -208,18 +118,13 @@ impl TrayMenu {
             icon: tray,
             status: status_item,
             cast_to,
-            screens,
-            resolutions,
-            frame_rates,
-            sounds,
-            move_playing,
             entries: RefCell::new(vec![searching]),
             devices: RefCell::new(Vec::new()),
             shown: RefCell::new(Vec::new()),
             end,
             version,
             update_page: RefCell::new(None),
-            check_updates,
+            settings,
             quit,
         })
     }
@@ -300,24 +205,8 @@ impl TrayMenu {
             if let Some(device) = self.target_for(&event.id) {
                 return Some(Action::CastTo(device));
             }
-            if let Some(screen) = pick(&self.screens, &event.id) {
-                return Some(Action::SetScreen(screen));
-            }
-            if let Some(resolution) = pick(&self.resolutions, &event.id) {
-                return Some(Action::SetResolution(resolution));
-            }
-            if let Some(fps) = pick(&self.frame_rates, &event.id) {
-                return Some(Action::SetFps(fps));
-            }
-            if let Some(sound) = pick(&self.sounds, &event.id) {
-                return Some(Action::SetSound(sound));
-            }
-            if event.id == *self.move_playing.id() {
-                // The toolkit has already toggled the check mark.
-                return Some(Action::SetMovePlaying(self.move_playing.is_checked()));
-            }
-            if event.id == *self.check_updates.id() {
-                return Some(Action::SetCheckUpdates(self.check_updates.is_checked()));
+            if event.id == *self.settings.id() {
+                return Some(Action::OpenSettings);
             }
             if event.id == *self.version.id() {
                 if let Some(page) = self.update_page.borrow().clone() {
@@ -329,20 +218,6 @@ impl TrayMenu {
     }
 }
 
-/// The saved choices the menu starts with.
-#[derive(Debug, Clone, Copy)]
-pub struct Choices {
-    pub screen: Screen,
-    /// Whether the desktop can add a display, so extending is offered.
-    pub can_extend: bool,
-    pub resolution: Resolution,
-    pub fps: u32,
-    pub sound: Sound,
-    /// Whether apps already playing move to the cast's output.
-    pub move_playing: bool,
-    pub check_updates: bool,
-}
-
 /// Elsewhere the tray lives on the app's own thread: KSNI serves D-Bus from
 /// a thread of its own.
 #[cfg(not(target_os = "macos"))]
@@ -351,12 +226,8 @@ pub type Tray = TrayMenu;
 /// Shows the tray with `status` and runs `run` with it (or without one, on
 /// a desktop that has no tray) until it returns.
 #[cfg(not(target_os = "macos"))]
-pub fn with_tray(
-    status: &str,
-    choices: Choices,
-    run: impl FnOnce(Option<&Tray>) -> ExitCode,
-) -> ExitCode {
-    let tray = TrayMenu::new(status, choices)
+pub fn with_tray(status: &str, run: impl FnOnce(Option<&Tray>) -> ExitCode) -> ExitCode {
+    let tray = TrayMenu::new(status)
         .map_err(|e| eprintln!("kastio: no tray icon: {e}"))
         .ok();
     let code = run(tray.as_ref());
@@ -386,7 +257,7 @@ mod macos {
     use winit::platform::macos::{ActivationPolicy, EventLoopBuilderExtMacOS};
     use winit::window::WindowId;
 
-    use super::{Action, Choices, Target, TrayMenu};
+    use super::{Action, Target, TrayMenu};
 
     /// How often the menu's clicks are passed on.
     const MENU_POLL: Duration = Duration::from_millis(50);
@@ -436,7 +307,6 @@ mod macos {
     /// The main thread's side: the menu itself, made once the loop runs.
     struct MenuBar {
         status: String,
-        choices: Choices,
         menu: Option<TrayMenu>,
         actions: Sender<Action>,
     }
@@ -445,7 +315,7 @@ mod macos {
         fn new_events(&mut self, event_loop: &ActiveEventLoop, cause: StartCause) {
             // The icon may only be made once the loop runs (tray-icon docs).
             if cause == StartCause::Init {
-                self.menu = TrayMenu::new(&self.status, self.choices)
+                self.menu = TrayMenu::new(&self.status)
                     .map_err(|e| eprintln!("kastio: no menu-bar icon: {e}"))
                     .ok();
             }
@@ -482,7 +352,6 @@ mod macos {
     /// no Dock icon, and `run` on another until it returns.
     pub fn with_tray(
         status: &str,
-        choices: Choices,
         run: impl FnOnce(Option<&Tray>) -> ExitCode + Send + 'static,
     ) -> ExitCode {
         let event_loop = match EventLoop::<Update>::with_user_event()
@@ -517,7 +386,6 @@ mod macos {
         };
         let mut bar = MenuBar {
             status: status.to_owned(),
-            choices,
             menu: None,
             actions: actions_tx,
         };
@@ -526,14 +394,4 @@ mod macos {
         }
         worker.join().unwrap_or(ExitCode::FAILURE)
     }
-}
-
-/// Checks the clicked entry of a one-of-many submenu and unchecks the rest
-/// (the toolkit toggles a check item on its own); returns its value.
-fn pick<T: Copy>(entries: &[(CheckMenuItem, T)], clicked: &MenuId) -> Option<T> {
-    let value = entries.iter().find(|(item, _)| item.id() == clicked)?.1;
-    for (item, _) in entries {
-        item.set_checked(item.id() == clicked);
-    }
-    Some(value)
 }
