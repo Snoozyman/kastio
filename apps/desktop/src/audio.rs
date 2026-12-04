@@ -57,7 +57,7 @@ impl AudioDecoder {
         let header = match kastio_media::adts::header(&self.asc, raw.len()) {
             Ok(h) => h,
             Err(e) => {
-                eprintln!("audio: cannot frame AAC: {e}");
+                log::warn!("audio: cannot frame AAC: {e}");
                 return Vec::new();
             }
         };
@@ -68,7 +68,7 @@ impl AudioDecoder {
         }
         packet.set_pts(i64::try_from(pts_us).ok());
         if let Err(e) = self.decoder.send_packet(&packet) {
-            eprintln!("audio: decoder refused a packet: {e}");
+            log::warn!("audio: decoder refused a packet: {e}");
             return Vec::new();
         }
         let mut out = Vec::new();
@@ -90,7 +90,7 @@ impl AudioDecoder {
         let f = &self.frame;
         if f.format() != Sample::F32(SampleType::Planar) || f.rate() != RATE {
             if !self.warned {
-                eprintln!(
+                log::warn!(
                     "audio: unsupported decoded format {:?} at {} Hz",
                     f.format(),
                     f.rate()
@@ -218,7 +218,7 @@ impl AudioOutput {
                 move |data: &mut [f32], info: &cpal::OutputCallbackInfo| {
                     fill(&shared, &clock, data, info)
                 },
-                |e| eprintln!("audio: {e}"),
+                |e| log::warn!("audio: {e}"),
                 None,
             )
         };
@@ -285,7 +285,7 @@ fn fill(
     q.stats.largest_callback = q.stats.largest_callback.max(data.len() / CHANNELS);
     let since = *q.stats.since.get_or_insert_with(Instant::now);
     if since.elapsed() >= Duration::from_secs(5) {
-        eprintln!(
+        log::debug!(
             "audio: {} callbacks of up to {} frames, {} underruns, {} ms dropped, {} ms queued, target {} ms, output latency {} ms",
             q.stats.callbacks,
             q.stats.largest_callback,

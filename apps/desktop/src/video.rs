@@ -72,7 +72,7 @@ impl VideoDecoder {
         let mut packet = ffmpeg::Packet::copy(data);
         packet.set_pts(i64::try_from(pts_us).ok());
         if let Err(e) = self.decoder.send_packet(&packet) {
-            eprintln!("video: decoder refused a packet: {e}");
+            log::warn!("video: decoder refused a packet: {e}");
             return Vec::new();
         }
         let mut out = Vec::new();
@@ -91,7 +91,7 @@ impl VideoDecoder {
             Pixel::YUVJ420P => true,
             other => {
                 if !self.warned_format {
-                    eprintln!("video: unsupported picture format {other:?}");
+                    log::warn!("video: unsupported picture format {other:?}");
                     self.warned_format = true;
                 }
                 return None;

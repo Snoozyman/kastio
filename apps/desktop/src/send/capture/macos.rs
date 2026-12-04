@@ -155,7 +155,7 @@ pub async fn start(
         return Err(CaptureError::NoExtend);
     }
     if sound.sound == Sound::Output {
-        eprintln!(
+        log::info!(
             "cast: macOS has no Kastio output device yet; the TV gets a copy of the Mac's sound"
         );
     }
@@ -217,7 +217,7 @@ fn read_loop(stdout: &mut impl Read, channels: &Channels) {
             Ok(Some(m)) => m,
             Ok(None) => return,
             Err(e) => {
-                eprintln!("cast: {HELPER}: {e}");
+                log::error!("cast: {HELPER}: {e}");
                 return;
             }
         };
@@ -246,7 +246,7 @@ fn read_loop(stdout: &mut impl Read, channels: &Channels) {
             Message::Audio(_) => false,
             Message::Size(w, h) => channels.size.send((w, h)).is_err(),
             Message::Error(e) => {
-                eprintln!("cast: {HELPER}: {e}");
+                log::error!("cast: {HELPER}: {e}");
                 return;
             }
         };

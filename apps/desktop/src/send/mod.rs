@@ -241,7 +241,7 @@ async fn launch(
             let known = saved.tvs.get(&device.id).and_then(|t| t.client_key.clone());
             let key = tv
                 .register(&ssap_app(), known.as_deref(), || {
-                    eprintln!("cast: allow Kastio on {} with the remote", device.name);
+                    log::info!("cast: allow Kastio on {} with the remote", device.name);
                 })
                 .await
                 .map_err(|e| e.to_string())?;
@@ -264,7 +264,7 @@ async fn launch(
             tv.launch(receiver, Some(params))
                 .await
                 .map_err(|e| e.to_string())?;
-            eprintln!(
+            log::info!(
                 "cast: launched {receiver} on {}; it showed {previous:?}",
                 device.name
             );
@@ -298,7 +298,7 @@ async fn restore(device: &Device, launched: &Launched, saved: &Saved) {
         Ok::<_, kastio_discovery::Error>(())
     };
     if let Err(e) = result.await {
-        eprintln!(
+        log::warn!(
             "cast: could not switch {} back to {previous}: {e}",
             device.name
         );
@@ -332,7 +332,7 @@ async fn cast(args: Args) -> Result {
         return Ok(());
     }
     let device = choose(&devices, args.tv.as_deref(), saved.last.as_deref())?.clone();
-    eprintln!("cast: casting to {} at {}", device.name, device.host);
+    log::info!("cast: casting to {} at {}", device.name, device.host);
 
     let sound = SoundSetup {
         sound: args.sound.unwrap_or_else(|| saved.sound()),
@@ -366,7 +366,7 @@ async fn cast(args: Args) -> Result {
         DeviceKind::KastioSink => sink_frame(resolution, screen),
     };
     let bitrate = bitrate_limits(frame, fps);
-    eprintln!(
+    log::info!(
         "cast: offering {}x{} at {fps} fps (chose {}; screen {:?}), up to {} kbit/s",
         frame.0,
         frame.1,
@@ -460,13 +460,13 @@ async fn follow(
         tokio::select! {
             event = events.recv() => match event {
                 Some(Event::StateChanged(State::Streaming)) => {
-                    eprintln!("cast: streaming");
+                    log::info!("cast: streaming");
                     streaming = true;
                     if let Some(select) = waiting.take() {
                         video_track = start_encoders(&select, video, audio);
                     }
                 }
-                Some(Event::PeerHello { name }) => eprintln!("cast: {name} connected"),
+                Some(Event::PeerHello { name }) => log::info!("cast: {name} connected"),
                 Some(Event::Select(select)) => {
                     if streaming {
                         video_track = start_encoders(&select, video, audio);
@@ -480,9 +480,9 @@ async fn follow(
                 Some(Event::Bitrate { track, bits_per_second }) if Some(track) == video_track => {
                     let _ = video.send(VideoControl::Bitrate(bits_per_second));
                 }
-                Some(Event::PeerError(e)) => eprintln!("cast: the TV reported {e:?}"),
+                Some(Event::PeerError(e)) => log::warn!("cast: the TV reported {e:?}"),
                 Some(Event::Closed(reason)) => {
-                    eprintln!("cast: ended: {reason:?}");
+                    log::info!("cast: ended: {reason:?}");
                     return Ok(());
                 }
                 None => return Ok(()),
@@ -490,7 +490,7 @@ async fn follow(
             },
             _ = report.tick() => {
                 let s = source.stats();
-                eprintln!(
+                log::debug!(
                     "cast: bitrate {} sent {} dropped {} rtt {:?} tv latency {} ms",
                     s.bitrate, s.frames_sent, s.frames_dropped, s.rtt, s.latency_ms
                 );
@@ -577,7 +577,7 @@ fn send_video(
             match source.send_frame(track, e.flags, e.pts_us, &e.data) {
                 Ok(()) => accepted.clone_from(&e.data),
                 Err(err) => {
-                    eprintln!("cast: video config refused ({err}); retrying at the next keyframe");
+                    log::warn!("cast: video config refused ({err}); retrying at the next keyframe");
                     encoder.request_keyframe();
                 }
             }
@@ -606,7 +606,7 @@ impl EncodeTimes {
         let now = now();
         if now.saturating_sub(self.since) >= Duration::from_secs(10) {
             if self.frames > 0 {
-                eprintln!(
+                log::debug!(
                     "cast: {name} {} frames, {:.1} ms average, {:.1} ms worst",
                     self.frames,
                     self.total.as_secs_f64() * 1000.0 / f64::from(self.frames),
@@ -644,7 +644,7 @@ fn video_loop(frames: &Receiver<ScreenFrame>, commands: &Receiver<VideoControl>,
                         accepted.clear();
                     }
                     Err(e) => {
-                        eprintln!("cast: no usable H.264 encoder: {e}");
+                        log::error!("cast: no usable H.264 encoder: {e}");
                         source.close(Some("the desktop has no H.264 encoder".into()));
                         return;
                     }
@@ -704,7 +704,7 @@ fn video_loop(frames: &Receiver<ScreenFrame>, commands: &Receiver<VideoControl>,
             let started = now();
             match e.encode(&frame) {
                 Ok(encoded) => send_video(source, *track, encoded, &mut accepted, e),
-                Err(err) => eprintln!("cast: {} failed on a frame: {err}", e.name()),
+                Err(err) => log::warn!("cast: {} failed on a frame: {err}", e.name()),
             }
             sent_at = now();
             pacer.sent(sent_at);
@@ -783,7 +783,7 @@ fn audio_loop(chunks: &Receiver<AudioChunk>, commands: &Receiver<AudioControl>, 
                     // Sound queued during negotiation is stale; start from now.
                     while chunks.try_recv().is_ok() {}
                 }
-                Err(e) => eprintln!("cast: no AAC encoder, casting without sound: {e}"),
+                Err(e) => log::warn!("cast: no AAC encoder, casting without sound: {e}"),
             },
             Err(std::sync::mpsc::TryRecvError::Disconnected) => return,
             Err(std::sync::mpsc::TryRecvError::Empty) => {}
@@ -799,14 +799,14 @@ fn audio_loop(chunks: &Receiver<AudioChunk>, commands: &Receiver<AudioControl>, 
                 match source.send_frame(*track, Flags::CONFIG, pts, &e.config()) {
                     Ok(()) => config_sent = true,
                     Err(err) => {
-                        eprintln!("cast: sound config not sent yet: {err}");
+                        log::debug!("cast: sound config not sent yet: {err}");
                         continue;
                     }
                 }
             }
             match e.encode(&chunk.samples, chunk.captured) {
                 Ok(encoded) => send_all(source, *track, encoded),
-                Err(err) => eprintln!("cast: AAC failed: {err}"),
+                Err(err) => log::warn!("cast: AAC failed: {err}"),
             }
         }
     }

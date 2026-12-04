@@ -184,9 +184,12 @@ impl VideoEncoder {
         for candidate in wanted {
             match open_candidate(candidate, settings, profile) {
                 Ok((encoder, surfaces, device)) => {
-                    eprintln!(
+                    log::info!(
                         "video: encoding {}x{} at {} fps with {}{device}",
-                        settings.width, settings.height, settings.fps, candidate.name
+                        settings.width,
+                        settings.height,
+                        settings.fps,
+                        candidate.name
                     );
                     return Ok(Self {
                         encoder,
@@ -208,7 +211,7 @@ impl VideoEncoder {
                     });
                 }
                 Err(e) => {
-                    eprintln!("video: {} is not usable: {e}", candidate.name);
+                    log::info!("video: {} is not usable: {e}", candidate.name);
                     last = e;
                 }
             }
@@ -259,7 +262,7 @@ impl VideoEncoder {
                 self.want_key = true;
             }
             // The old encoder keeps going at its old rate.
-            Err(e) => eprintln!(
+            Err(e) => log::warn!(
                 "video: cannot reopen {} at {bits_per_second}: {e}",
                 self.name
             ),

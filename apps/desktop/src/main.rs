@@ -9,6 +9,8 @@
 //! kastio settings        the settings window, opened from the tray
 //! ```
 //!
+//! `KASTIO_LOG=error|warn|info|debug` sets how much it logs (see `logging`).
+//!
 //! The app and the player are separate processes: the player owns a winit
 //! window and the main thread, which the app's own UI toolkit also needs
 //! (macOS requires it), and a crash while decoding cannot take the app down.
@@ -17,6 +19,7 @@ mod app;
 mod audio;
 mod health;
 mod ipc;
+mod logging;
 mod overlay;
 mod player;
 mod receiver;
@@ -31,6 +34,7 @@ mod video;
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
+    logging::init();
     let mut args = std::env::args().skip(1);
     let mut name = None;
     while let Some(arg) = args.next() {

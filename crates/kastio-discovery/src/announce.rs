@@ -331,7 +331,7 @@ impl Announcer {
         let found = match if_addrs::get_if_addrs() {
             Ok(list) => group_interfaces(list.iter().map(if_addrs::Interface::ip)),
             Err(e) => {
-                eprintln!("announce: cannot list the network interfaces: {e}");
+                log::warn!("announce: cannot list the network interfaces: {e}");
                 BTreeSet::new()
             }
         };
@@ -346,11 +346,11 @@ impl Announcer {
                 // The interface kept its membership while the address was gone.
                 Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => {}
                 Err(e) => {
-                    eprintln!("announce: cannot listen for searches on {ip}: {e}");
+                    log::warn!("announce: cannot listen for searches on {ip}: {e}");
                     continue;
                 }
             }
-            eprintln!("announce: listening for searches on {ip}");
+            log::info!("announce: listening for searches on {ip}");
             joined.insert(*ip);
         }
     }
@@ -378,24 +378,24 @@ impl Announcer {
                     let local = match local_address_towards(peer) {
                         Ok(ip) => ip,
                         Err(e) => {
-                            eprintln!("announce: no route to {peer}: {e}");
+                            log::warn!("announce: no route to {peer}: {e}");
                             continue;
                         }
                     };
                     let location = format!("http://{}{DESCRIPTION_PATH}", SocketAddr::new(local, http_port));
                     self.ssdp.send_to(search_reply(&location, &self.identity).as_bytes(), peer).await?;
-                    eprintln!("announce: answered a search from {peer} with {location}");
+                    log::debug!("announce: answered a search from {peer} with {location}");
                 }
                 accepted = self.http.accept() => {
                     let (stream, peer) = accepted?;
                     match tokio::time::timeout(REQUEST_TIMEOUT, serve(stream, &self.identity)).await {
                         Ok(Ok(Some(launch))) => {
-                            eprintln!("announce: launched by {peer}");
+                            log::info!("announce: launched by {peer}");
                             return Ok(launch);
                         }
                         Ok(Ok(None)) => {}
-                        Ok(Err(e)) => eprintln!("announce: bad request from {peer}: {e}"),
-                        Err(_) => eprintln!("announce: request from {peer} timed out"),
+                        Ok(Err(e)) => log::warn!("announce: bad request from {peer}: {e}"),
+                        Err(_) => log::warn!("announce: request from {peer} timed out"),
                     }
                 }
             }
