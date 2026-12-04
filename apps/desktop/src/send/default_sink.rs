@@ -9,10 +9,11 @@
 //! follows the default. If the cast dies without restoring, the session
 //! manager falls back to another output as soon as ours disappears.
 //!
-//! Apps already playing when the cast starts keep their output: the session
-//! manager remembers where each one was linked. With `move_playing`, each is
-//! pointed at the cast's output through its `target.object` metadata, and
-//! that is put back when the cast ends.
+//! WirePlumber moves apps playing to the default output along with the
+//! default (`linking.follow-default-target`, on by default). So each app
+//! already playing gets a `target.object` in the metadata while the cast
+//! runs: the cast's output with `move_playing`, otherwise the output it plays
+//! to now, which keeps it there. Each is put back when the cast ends.
 
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
@@ -36,6 +37,30 @@ const JSON: &str = "Spa:String:JSON";
 /// user never picked an output.
 type Saved = (Option<String>, Option<String>);
 
+/// A link's output node (the app) and input node (the device it plays to).
+type Link = (u32, u32);
+
+/// Where each playing app without a target of its own plays now, as the
+/// device's node name, so it can be kept there while the default moves. Apps
+/// that are not linked yet, or play to `node` already, are left alone.
+fn current_outputs(
+    streams: &BTreeSet<u32>,
+    targets: &BTreeMap<u32, Saved>,
+    links: &BTreeMap<u32, Link>,
+    names: &BTreeMap<u32, String>,
+    node: &str,
+) -> Vec<(u32, String)> {
+    streams
+        .iter()
+        .filter(|id| targets.get(id).is_none_or(|t| t.1.is_none()))
+        .filter_map(|&id| {
+            let (_, device) = links.values().find(|(app, _)| *app == id)?;
+            let name = names.get(device)?;
+            (name != node).then(|| (id, name.clone()))
+        })
+        .collect()
+}
+
 /// The value naming `node` as the default output.
 fn value_for(node: &str) -> String {
     // Node names are ours and plain ASCII; no escaping is needed.
@@ -53,12 +78,12 @@ fn names(value: &str, node: &str) -> bool {
 pub struct DefaultSink {
     metadata: Rc<RefCell<Option<Metadata>>>,
     saved: Saved,
-    /// Streams moved to the cast's output, with the target each had before.
+    /// Streams given a target for the cast, with the target each had before.
     moved: Vec<(u32, Saved)>,
     /// Playback streams that still exist; the ones that ended are not touched.
     streams: Rc<RefCell<BTreeSet<u32>>>,
     /// Every link, with the node it feeds, and the cast's output node id.
-    links: Rc<RefCell<BTreeMap<u32, u32>>>,
+    links: Rc<RefCell<BTreeMap<u32, Link>>>,
     output: Rc<Cell<Option<u32>>>,
     _listeners: Rc<RefCell<Vec<MetadataListener>>>,
     _registry: (pw::registry::RegistryRc, pw::registry::Listener),
@@ -137,9 +162,11 @@ impl DefaultSink {
         let seen_targets = targets.clone();
         let playing = streams.clone();
         let ended = streams.clone();
-        let links: Rc<RefCell<BTreeMap<u32, u32>>> = Rc::new(RefCell::new(BTreeMap::new()));
+        let links: Rc<RefCell<BTreeMap<u32, Link>>> = Rc::new(RefCell::new(BTreeMap::new()));
         let output: Rc<Cell<Option<u32>>> = Rc::new(Cell::new(None));
         let (seen_links, gone_links, own) = (links.clone(), links.clone(), output.clone());
+        let node_names: Rc<RefCell<BTreeMap<u32, String>>> = Rc::new(RefCell::new(BTreeMap::new()));
+        let (seen_names, gone_names) = (node_names.clone(), node_names.clone());
         let own_name = node.to_owned();
         let weak = registry.downgrade();
         let registry_listener = registry
@@ -147,14 +174,23 @@ impl DefaultSink {
             .global_remove(move |id| {
                 ended.borrow_mut().remove(&id);
                 gone_links.borrow_mut().remove(&id);
+                gone_names.borrow_mut().remove(&id);
             })
             .global(move |global| {
                 let prop = |key| global.props.and_then(|p| p.get(key));
                 if global.type_ == ObjectType::Link {
-                    if let Some(input) = prop("link.input.node").and_then(|v| v.parse().ok()) {
-                        seen_links.borrow_mut().insert(global.id, input);
+                    let end = |key| prop(key).and_then(|v: &str| v.parse().ok());
+                    if let (Some(app), Some(device)) =
+                        (end("link.output.node"), end("link.input.node"))
+                    {
+                        seen_links.borrow_mut().insert(global.id, (app, device));
                     }
                     return;
+                }
+                if global.type_ == ObjectType::Node
+                    && let Some(name) = prop("node.name")
+                {
+                    seen_names.borrow_mut().insert(global.id, name.to_owned());
                 }
                 if global.type_ == ObjectType::Node && prop("node.name") == Some(own_name.as_str())
                 {
@@ -214,18 +250,36 @@ impl DefaultSink {
         }
         let mut moved = Vec::new();
         if let Some(meta) = metadata.borrow().as_ref() {
-            meta.set_property(0, KEY, Some(JSON), Some(&value_for(node)));
             if move_playing {
                 for &id in streams.borrow().iter() {
                     let before = previous_target(targets.borrow().get(&id), node);
                     meta.set_property(id, TARGET, None, Some(node));
                     moved.push((id, before));
                 }
+            } else {
+                let kept = current_outputs(
+                    &streams.borrow(),
+                    &targets.borrow(),
+                    &links.borrow(),
+                    &node_names.borrow(),
+                    node,
+                );
+                for (id, device) in kept {
+                    meta.set_property(id, TARGET, None, Some(&device));
+                    moved.push((id, (None, None)));
+                }
             }
         }
+        // The apps' targets land before the default moves, so none follows it.
         roundtrip(mainloop, core)?;
-        if !moved.is_empty() {
-            eprintln!("sound: moved {} playing app(s) to the cast", moved.len());
+        if let Some(meta) = metadata.borrow().as_ref() {
+            meta.set_property(0, KEY, Some(JSON), Some(&value_for(node)));
+        }
+        roundtrip(mainloop, core)?;
+        match (move_playing, moved.len()) {
+            (_, 0) => {}
+            (true, n) => eprintln!("sound: moved {n} playing app(s) to the cast"),
+            (false, n) => eprintln!("sound: kept {n} playing app(s) on their output"),
         }
         Ok(Some(Self {
             metadata,
@@ -263,7 +317,7 @@ impl DefaultSink {
             return;
         };
         let started = Instant::now();
-        let feeding = || self.links.borrow().values().any(|&n| n == output);
+        let feeding = || self.links.borrow().values().any(|&(_, n)| n == output);
         while feeding() && started.elapsed() < LEAVE_WAIT {
             run_for(mainloop, LEAVE_POLL);
         }
@@ -322,6 +376,29 @@ mod tests {
             "{ \"name\": \"alsa_output.kastio-cast-ish\" }",
             "kastio-cast"
         ));
+    }
+
+    fn routing() -> (BTreeSet<u32>, BTreeMap<u32, Link>, BTreeMap<u32, String>) {
+        let streams = BTreeSet::from([10, 11, 12]);
+        // 10 plays to speakers, 11 is not linked yet, 12 plays to the cast.
+        let links = BTreeMap::from([(100, (10, 1)), (101, (12, 2))]);
+        let names = BTreeMap::from([(1, "speakers".to_owned()), (2, "kastio-cast".to_owned())]);
+        (streams, links, names)
+    }
+
+    #[test]
+    fn current_outputs_keeps_an_app_on_the_device_it_plays_to() {
+        let (streams, links, names) = routing();
+        let kept = current_outputs(&streams, &BTreeMap::new(), &links, &names, "kastio-cast");
+        assert_eq!(kept, vec![(10, "speakers".to_owned())]);
+    }
+
+    #[test]
+    fn current_outputs_leaves_an_app_routed_by_hand_alone() {
+        let (streams, links, names) = routing();
+        let targets = BTreeMap::from([(10, (None, Some("headset".to_owned())))]);
+        let kept = current_outputs(&streams, &targets, &links, &names, "kastio-cast");
+        assert!(kept.is_empty(), "{kept:?}");
     }
 
     #[test]

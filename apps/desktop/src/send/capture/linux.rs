@@ -686,6 +686,23 @@ mod tests {
     #[test]
     #[ignore = "switches the live default output for a moment"]
     fn a_moved_app_is_back_on_its_output_before_the_cast_output_closes() {
+        let (before, during) = play_through_a_cast(true);
+        assert_eq!(during.as_deref(), Some(OUTPUT_NODE));
+        assert_ne!(before, OUTPUT_NODE);
+    }
+
+    /// The same needs as above.
+    #[test]
+    #[ignore = "switches the live default output for a moment"]
+    fn a_playing_app_stays_on_its_output_when_moving_is_off() {
+        let (before, during) = play_through_a_cast(false);
+        assert_eq!(during.as_deref(), Some(before.as_str()));
+    }
+
+    /// Plays silence, casts with `move_playing`, and returns where the player
+    /// played before and during the cast. Checks that it is back on its own
+    /// output after the cast, and that its stream was never replaced.
+    fn play_through_a_cast(move_playing: bool) -> (String, Option<String>) {
         const PLAYER: &str = "kastio-test-player";
         pw::init();
         let mainloop = pw::main_loop::MainLoopRc::new(None).expect("loop");
@@ -743,7 +760,7 @@ mod tests {
             )
             .expect("connect");
         run(300);
-        let claimed = DefaultSink::claim(&mainloop, &core, OUTPUT_NODE, true)
+        let claimed = DefaultSink::claim(&mainloop, &core, OUTPUT_NODE, move_playing)
             .expect("claim")
             .expect("default metadata");
         run(700);
@@ -759,10 +776,10 @@ mod tests {
         let _ = player.wait();
         let _ = std::fs::remove_dir_all(&dir);
         eprintln!("{before} -> {during:?} -> {after_restore:?} -> {after_close:?}");
-        assert_eq!(during.as_deref(), Some(OUTPUT_NODE));
         assert_eq!(after_restore.as_deref(), Some(before.as_str()));
         assert_eq!(after_close.as_deref(), Some(before.as_str()));
         assert!(same_stream, "the player's stream was replaced");
+        (before, during)
     }
 
     #[test]
