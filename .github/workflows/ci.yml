@@ -18,6 +18,7 @@ on:
       - "clippy.toml"
       - "rustfmt.toml"
       - ".github/workflows/ci.yml"
+      - ".github/ffmpeg.sh"
   pull_request:
     paths: *paths
 
@@ -25,11 +26,13 @@ env:
   CARGO_TERM_COLOR: always
   # Must match the wasm-bindgen version pinned in Cargo.toml.
   WASM_BINDGEN_VERSION: 0.2.130
+  # Must match release.yml.
+  ANDROID_NDK_VERSION: 28.2.13676358
 
 jobs:
   check:
     name: Linux check
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
       - run: rustup toolchain install stable --profile minimal -c rustfmt,clippy -t wasm32-unknown-unknown
@@ -37,7 +40,26 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: cbindgen,cargo-deny
-      - run: cargo xtask check
+      # The desktop app's system libraries, as in release.yml.
+      - name: Build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            clang libclang-dev pkg-config nasm \
+            libx264-dev libva-dev \
+            libpipewire-0.3-dev libspa-0.2-dev libasound2-dev libpulse-dev
+      # The release's small FFmpeg; the same cache key shares it with release.yml.
+      - uses: actions/cache@v4
+        id: ffmpeg
+        with:
+          path: ${{ runner.temp }}/ffmpeg
+          key: ffmpeg-ubuntu-24.04-${{ hashFiles('.github/ffmpeg.sh') }}
+      - if: steps.ffmpeg.outputs.cache-hit != 'true'
+        run: .github/ffmpeg.sh "$RUNNER_TEMP/ffmpeg"
+      - run: |
+          export PKG_CONFIG_PATH="$RUNNER_TEMP/ffmpeg/lib/pkgconfig"
+          export LD_LIBRARY_PATH="$RUNNER_TEMP/ffmpeg/lib"
+          cargo xtask check
       - run: sudo apt-get install -y valgrind && cargo xtask valgrind
 
   android:
@@ -56,9 +78,13 @@ jobs:
         with:
           distribution: temurin
           java-version: "21"
+      # The NDK the release builds with; cargo-ndk and Gradle both read it.
+      - name: Android NDK
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$ANDROID_NDK_VERSION" > /dev/null
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$ANDROID_NDK_VERSION" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_ROOT=$ANDROID_HOME/ndk/$ANDROID_NDK_VERSION" >> "$GITHUB_ENV"
       - run: cargo xtask android
-        env:
-          ANDROID_NDK_HOME: ${{ env.ANDROID_NDK_LATEST_HOME }}
       - uses: actions/upload-artifact@v7
         with:
           name: android
