@@ -1,0 +1,40 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+#
+# Every commit in a pull request carries a Signed-off-by line from its author
+# (the Developer Certificate of Origin, see CONTRIBUTING.md). Bots are exempt.
+name: DCO
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  dco:
+    name: DCO sign-off
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha }}
+      - env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          missing=0
+          for c in $(git rev-list --no-merges "$BASE..$HEAD"); do
+            name=$(git show -s --format='%an' "$c")
+            email=$(git show -s --format='%ae' "$c")
+            case "$name" in *'[bot]') continue ;; esac
+            if ! git show -s --format='%(trailers:key=Signed-off-by,valueonly)' "$c" \
+                | grep -qiF "<$email>"; then
+              echo "::error::$(git show -s --format='%h %s' "$c"): no Signed-off-by for <$email>"
+              missing=1
+            fi
+          done
+          if [ "$missing" = 1 ]; then
+            echo "Sign off with: git rebase --signoff $BASE && git push --force-with-lease"
+            exit 1
+          fi

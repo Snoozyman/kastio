@@ -19,8 +19,8 @@ on:
       - "rustfmt.toml"
       - ".github/workflows/ci.yml"
       - ".github/ffmpeg.sh"
+  # Every pull request, as main requires these checks to pass.
   pull_request:
-    paths: *paths
 
 env:
   CARGO_TERM_COLOR: always
