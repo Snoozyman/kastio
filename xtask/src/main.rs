@@ -64,7 +64,14 @@ fn main() -> ExitCode {
         Some("linux") => linux::linux(),
         Some("header") => header(),
         Some("vectors") => vectors(),
-        Some("valgrind") => c_smoke(&["valgrind", "--error-exitcode=9", "--leak-check=full"]),
+        // A "possible" leak is std's main-thread handle, kept for the
+        // process's life behind an offset pointer; real leaks are definite.
+        Some("valgrind") => c_smoke(&[
+            "valgrind",
+            "--error-exitcode=9",
+            "--leak-check=full",
+            "--errors-for-leak-kinds=definite,indirect",
+        ]),
         _ => {
             eprintln!("{USAGE}");
             return ExitCode::FAILURE;
