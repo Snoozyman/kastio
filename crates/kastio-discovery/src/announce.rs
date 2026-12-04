@@ -9,7 +9,9 @@
 //! the launch parameters JSON from the spec. Anyone on the network can POST,
 //! which only makes the sink dial them; the token check still applies.
 
-use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4, UdpSocket as StdUdpSocket};
+use std::collections::BTreeSet;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr, SocketAddrV4, UdpSocket as StdUdpSocket};
+use std::sync::Mutex;
 use std::time::Duration;
 
 use socket2::{Domain, Protocol, Socket, Type};
@@ -279,11 +281,25 @@ fn bind_ssdp(port: u16) -> Result<UdpSocket> {
     #[cfg(unix)]
     socket.set_reuse_port(true)?;
     socket.bind(&SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, port).into())?;
-    if let Err(e) = socket.join_multicast_v4(&SSDP_GROUP, &Ipv4Addr::UNSPECIFIED) {
-        eprintln!("announce: cannot join the SSDP group ({e}); only unicast searches will be seen");
-    }
     socket.set_nonblocking(true)?;
     Ok(UdpSocket::from_std(socket.into())?)
+}
+
+/// How often the SSDP group is joined on interfaces that came up since, such
+/// as a hotspot started after the app.
+const REJOIN_EVERY: Duration = Duration::from_secs(10);
+
+/// The addresses to join the SSDP group on: every IPv4 address but loopback.
+/// Joining on the unspecified address would join on the default route's
+/// interface only, and miss a phone on a hotspot or a second network.
+fn group_interfaces(addresses: impl IntoIterator<Item = IpAddr>) -> BTreeSet<Ipv4Addr> {
+    addresses
+        .into_iter()
+        .filter_map(|ip| match ip {
+            IpAddr::V4(v4) if !v4.is_loopback() && !v4.is_unspecified() => Some(v4),
+            _ => None,
+        })
+        .collect()
 }
 
 /// Sockets that make the sink discoverable until a phone launches it.
@@ -291,17 +307,52 @@ pub struct Announcer {
     identity: Identity,
     ssdp: UdpSocket,
     http: TcpListener,
+    /// Addresses the SSDP group has been joined on.
+    joined: Mutex<BTreeSet<Ipv4Addr>>,
 }
 
 impl Announcer {
     /// Binds the SSDP responder on `ssdp_port` (normally [`SSDP_PORT`]) and an
     /// HTTP server on an ephemeral port.
     pub async fn bind(identity: Identity, ssdp_port: u16) -> Result<Self> {
-        Ok(Self {
+        let announcer = Self {
             identity,
             ssdp: bind_ssdp(ssdp_port)?,
             http: TcpListener::bind((Ipv4Addr::UNSPECIFIED, 0)).await?,
-        })
+            joined: Mutex::new(BTreeSet::new()),
+        };
+        announcer.join_group();
+        Ok(announcer)
+    }
+
+    /// Joins the SSDP group on each interface it has not been joined on yet.
+    /// Without any, only unicast searches are seen.
+    fn join_group(&self) {
+        let found = match if_addrs::get_if_addrs() {
+            Ok(list) => group_interfaces(list.iter().map(if_addrs::Interface::ip)),
+            Err(e) => {
+                eprintln!("announce: cannot list the network interfaces: {e}");
+                BTreeSet::new()
+            }
+        };
+        let Ok(mut joined) = self.joined.lock() else {
+            return;
+        };
+        // An address that went away is joined again when it comes back.
+        joined.retain(|ip| found.contains(ip));
+        for ip in found.difference(&joined.clone()) {
+            match self.ssdp.join_multicast_v4(SSDP_GROUP, *ip) {
+                Ok(()) => {}
+                // The interface kept its membership while the address was gone.
+                Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => {}
+                Err(e) => {
+                    eprintln!("announce: cannot listen for searches on {ip}: {e}");
+                    continue;
+                }
+            }
+            eprintln!("announce: listening for searches on {ip}");
+            joined.insert(*ip);
+        }
     }
 
     /// The UDP port searches are answered on.
@@ -314,8 +365,11 @@ impl Announcer {
     pub async fn wait_for_launch(&self) -> Result<String> {
         let http_port = self.http.local_addr()?.port();
         let mut packet = [0u8; 2048];
+        let mut rejoin = tokio::time::interval(REJOIN_EVERY);
+        rejoin.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             tokio::select! {
+                _ = rejoin.tick() => self.join_group(),
                 received = self.ssdp.recv_from(&mut packet) => {
                     let (n, peer) = received?;
                     if !is_search_for_us(&packet[..n]) {
@@ -496,6 +550,19 @@ mod tests {
         let received = tokio::time::timeout(Duration::from_secs(2), waiting).await???;
         assert_eq!(received, launch);
         Ok(())
+    }
+
+    #[test]
+    fn group_interfaces_should_take_every_ipv4_address_but_loopback() {
+        let wifi = Ipv4Addr::new(192, 168, 1, 133);
+        let hotspot = Ipv4Addr::new(10, 42, 0, 1);
+        let found = group_interfaces([
+            IpAddr::V4(Ipv4Addr::LOCALHOST),
+            IpAddr::V4(wifi),
+            IpAddr::V6(std::net::Ipv6Addr::LOCALHOST),
+            IpAddr::V4(hotspot),
+        ]);
+        assert_eq!(found, BTreeSet::from([wifi, hotspot]));
     }
 
     #[test]
