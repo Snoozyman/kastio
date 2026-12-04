@@ -20,7 +20,7 @@ use std::sync::mpsc::Receiver;
 use std::time::Duration;
 
 #[cfg(target_os = "linux")]
-pub use linux::start;
+pub use linux::{can_extend, start};
 #[cfg(target_os = "macos")]
 pub use macos::start;
 
@@ -70,6 +70,54 @@ impl Sound {
             .into_iter()
             .find(|s| s.key().eq_ignore_ascii_case(key))
     }
+}
+
+/// What the cast shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Screen {
+    /// A screen the user picks, as it is.
+    #[default]
+    Mirror,
+    /// A display the desktop adds for the cast, which windows can be moved
+    /// onto; it goes away when the cast ends. Only where [`can_extend`].
+    Extend,
+}
+
+impl Screen {
+    /// Every choice, as the tray lists them.
+    pub const ALL: [Self; 2] = [Self::Mirror, Self::Extend];
+
+    /// The name used on the command line and in `sender.json`.
+    #[must_use]
+    pub const fn key(self) -> &'static str {
+        match self {
+            Self::Mirror => "mirror",
+            Self::Extend => "extend",
+        }
+    }
+
+    /// What the tray shows.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Mirror => "Mirror a screen",
+            Self::Extend => "Extend to a new display",
+        }
+    }
+
+    /// Reads a key, in any case. `None` for anything else.
+    #[must_use]
+    pub fn parse(key: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|s| s.key().eq_ignore_ascii_case(key))
+    }
+}
+
+/// Whether the desktop can add a display for the cast ([`Screen::Extend`]).
+#[cfg(not(target_os = "linux"))]
+pub async fn can_extend() -> bool {
+    false
 }
 
 /// How the cast takes its sound.
@@ -146,9 +194,16 @@ pub enum CaptureError {
     #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     #[error("casting the screen is not supported on this OS yet")]
     Unsupported,
+    /// [`Screen::Extend`] on a desktop that cannot add a display.
+    #[error("this desktop cannot add a display for the TV; choose to mirror a screen")]
+    NoExtend,
 }
 
-/// A running capture. Dropping it stops capture.
+/// Closes the OS's sharing session.
+type Close = std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>>;
+
+/// A running capture. Dropping it stops capture; [`Capture::close`] also
+/// ends the OS's sharing session at once.
 pub struct Capture {
     /// The platform's capture; dropping it stops capture. Declared first so
     /// it stops before the receivers close.
@@ -163,9 +218,23 @@ pub struct Capture {
     negotiated: Receiver<(u32, u32)>,
     /// A token that shares the same screen next time without asking.
     pub restore_token: Option<String>,
+    /// Ends the sharing session, where the OS has one.
+    close: Option<Close>,
 }
 
 impl Capture {
+    /// Stops capture, then ends the sharing session, which removes a
+    /// display added for [`Screen::Extend`].
+    pub async fn close(self) {
+        let Self {
+            _running, close, ..
+        } = self;
+        drop(_running);
+        if let Some(close) = close {
+            close.await;
+        }
+    }
+
     /// Pictures as they arrive; the OS sends one when the screen changes.
     /// Handed out once.
     pub fn take_video(&mut self) -> Option<Receiver<ScreenFrame>> {
@@ -191,6 +260,7 @@ impl Capture {
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
 pub async fn start(
     _restore_token: Option<&str>,
+    _screen: Screen,
     _sound: SoundSetup,
     _device: &str,
     _bounds: (u32, u32),
@@ -202,6 +272,16 @@ pub async fn start(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn screen_parse_reads_keys_in_any_case() {
+        assert_eq!(Screen::parse("EXTEND"), Some(Screen::Extend));
+    }
+
+    #[test]
+    fn screen_parse_rejects_unknown_keys() {
+        assert_eq!(Screen::parse("span"), None);
+    }
 
     #[test]
     fn sound_parse_reads_keys_in_any_case() {

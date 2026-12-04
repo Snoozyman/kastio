@@ -13,8 +13,8 @@ use tray_icon::menu::{
     CheckMenuItem, Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem, Submenu,
 };
 
-use crate::send::Sound;
 use crate::send::quality::{FRAME_RATES, Resolution};
+use crate::send::{Screen, Sound};
 use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
 
 /// Rendered by `apps/assets/render.sh` from `icon.svg`.
@@ -34,6 +34,8 @@ const ICON_SIZE: u32 = 44;
 pub enum Action {
     /// Cast this screen to the device with this id.
     CastTo(String),
+    /// Mirror a screen or extend to a new display from the next cast on.
+    SetScreen(Screen),
     /// Use this resolution from the next cast on.
     SetResolution(Resolution),
     /// Use this frame rate from the next cast on.
@@ -69,6 +71,8 @@ pub struct TrayMenu {
     /// The device each entry casts to, by position.
     devices: RefCell<Vec<String>>,
     shown: RefCell<Vec<Target>>,
+    /// Empty where the desktop cannot add a display.
+    screens: Vec<(CheckMenuItem, Screen)>,
     resolutions: Vec<(CheckMenuItem, Resolution)>,
     frame_rates: Vec<(CheckMenuItem, u32)>,
     sounds: Vec<(CheckMenuItem, Sound)>,
@@ -98,6 +102,8 @@ impl TrayMenu {
     pub fn new(
         status: &str,
         Choices {
+            screen,
+            can_extend,
             resolution,
             fps,
             sound,
@@ -109,6 +115,19 @@ impl TrayMenu {
         let cast_to = Submenu::new("Cast screen to", true);
         let searching = MenuItem::new(SEARCHING, false, None);
         cast_to.append(&searching).map_err(|e| e.to_string())?;
+        // Only offered where the desktop can add a display.
+        let screen_menu = Submenu::new("Screen", true);
+        let screens: Vec<_> = if can_extend {
+            Screen::ALL
+                .into_iter()
+                .map(|s| (CheckMenuItem::new(s.label(), true, s == screen, None), s))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        for (item, _) in &screens {
+            screen_menu.append(item).map_err(|e| e.to_string())?;
+        }
         let resolution_menu = Submenu::new("Resolution", true);
         let resolutions: Vec<_> = Resolution::ALL
             .into_iter()
@@ -153,19 +172,24 @@ impl TrayMenu {
         let check_updates = CheckMenuItem::new("Check for updates", true, check_updates, None);
         let quit = MenuItem::new("Quit Kastio", true, None);
         let menu = Menu::new();
-        for item in [
-            &status_item as &dyn tray_icon::menu::IsMenuItem,
-            &PredefinedMenuItem::separator(),
-            &cast_to,
-            &resolution_menu,
+        let separator = PredefinedMenuItem::separator();
+        let mut items: Vec<&dyn tray_icon::menu::IsMenuItem> =
+            vec![&status_item, &separator, &cast_to];
+        if !screens.is_empty() {
+            items.push(&screen_menu);
+        }
+        let separator_2 = PredefinedMenuItem::separator();
+        items.extend([
+            &resolution_menu as &dyn tray_icon::menu::IsMenuItem,
             &fps_menu,
             &sound_menu,
             &end,
-            &PredefinedMenuItem::separator(),
+            &separator_2,
             &version,
             &check_updates,
             &quit,
-        ] {
+        ]);
+        for item in items {
             menu.append(item).map_err(|e| e.to_string())?;
         }
         let icon =
@@ -184,6 +208,7 @@ impl TrayMenu {
             icon: tray,
             status: status_item,
             cast_to,
+            screens,
             resolutions,
             frame_rates,
             sounds,
@@ -275,6 +300,9 @@ impl TrayMenu {
             if let Some(device) = self.target_for(&event.id) {
                 return Some(Action::CastTo(device));
             }
+            if let Some(screen) = pick(&self.screens, &event.id) {
+                return Some(Action::SetScreen(screen));
+            }
             if let Some(resolution) = pick(&self.resolutions, &event.id) {
                 return Some(Action::SetResolution(resolution));
             }
@@ -304,6 +332,9 @@ impl TrayMenu {
 /// The saved choices the menu starts with.
 #[derive(Debug, Clone, Copy)]
 pub struct Choices {
+    pub screen: Screen,
+    /// Whether the desktop can add a display, so extending is offered.
+    pub can_extend: bool,
     pub resolution: Resolution,
     pub fps: u32,
     pub sound: Sound,

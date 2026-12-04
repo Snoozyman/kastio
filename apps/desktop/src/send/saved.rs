@@ -10,8 +10,8 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-use super::Sound;
 use super::quality::{DEFAULT_FPS, FRAME_RATES, Resolution};
+use super::{Screen, Sound};
 
 /// One TV the user has allowed this sender on.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -31,9 +31,15 @@ pub struct Saved {
     /// The device cast to last.
     #[serde(default)]
     pub last: Option<String>,
-    /// The ScreenCast portal's restore token.
+    /// The ScreenCast portal's restore token for mirroring a screen.
     #[serde(default)]
     pub restore_token: Option<String>,
+    /// Its restore token for extending to a new display.
+    #[serde(default)]
+    pub extend_restore_token: Option<String>,
+    /// Mirror or extend, as its key ("extend").
+    #[serde(default)]
+    pub screen: Option<String>,
     /// The resolution picked in the tray, as its key ("720p").
     #[serde(default)]
     pub resolution: Option<String>,
@@ -81,6 +87,24 @@ impl Saved {
         self.fps
             .filter(|fps| FRAME_RATES.contains(fps))
             .unwrap_or(DEFAULT_FPS)
+    }
+
+    /// The saved screen choice, or mirroring for a missing or unknown one.
+    #[must_use]
+    pub fn screen(&self) -> Screen {
+        self.screen
+            .as_deref()
+            .and_then(Screen::parse)
+            .unwrap_or_default()
+    }
+
+    /// The portal's restore token for `screen`: each choice is a different
+    /// kind of source, so each keeps its own.
+    pub fn restore_token_for(&mut self, screen: Screen) -> &mut Option<String> {
+        match screen {
+            Screen::Mirror => &mut self.restore_token,
+            Screen::Extend => &mut self.extend_restore_token,
+        }
     }
 
     /// The saved sound choice, or the default for a missing or unknown one.
@@ -164,6 +188,25 @@ mod tests {
             serde_json::from_slice::<Saved>(&json).expect("parse"),
             saved
         );
+    }
+
+    #[test]
+    fn extending_keeps_its_own_restore_token() {
+        let mut saved = Saved {
+            restore_token: Some("mirror".into()),
+            ..Saved::default()
+        };
+        *saved.restore_token_for(Screen::Extend) = Some("extend".into());
+        assert_eq!(saved.restore_token.as_deref(), Some("mirror"));
+    }
+
+    #[test]
+    fn an_unknown_screen_reads_as_mirror() {
+        let saved = Saved {
+            screen: Some("span".into()),
+            ..Saved::default()
+        };
+        assert_eq!(saved.screen(), Screen::Mirror);
     }
 
     #[test]

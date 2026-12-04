@@ -13,7 +13,8 @@ use std::sync::mpsc::{SyncSender, TrySendError, sync_channel};
 use std::thread::JoinHandle;
 
 use super::{
-    AUDIO_CHANNELS, AudioChunk, Capture, CaptureError, PixelFormat, ScreenFrame, Sound, SoundSetup,
+    AUDIO_CHANNELS, AudioChunk, Capture, CaptureError, PixelFormat, Screen, ScreenFrame, Sound,
+    SoundSetup,
 };
 
 /// The helper's file name, next to the `kastio` binary.
@@ -143,11 +144,16 @@ struct Channels {
 /// Screen Recording permission.
 pub async fn start(
     _restore_token: Option<&str>,
+    screen: Screen,
     sound: SoundSetup,
     _device: &str,
     bounds: (u32, u32),
     fps: u32,
 ) -> Result<Capture, CaptureError> {
+    // macOS has no public way to add a display.
+    if screen == Screen::Extend {
+        return Err(CaptureError::NoExtend);
+    }
     if sound.sound == Sound::Output {
         eprintln!(
             "cast: macOS has no Kastio output device yet; the TV gets a copy of the Mac's sound"
@@ -199,6 +205,7 @@ pub async fn start(
         reported_size: Some(size),
         negotiated,
         restore_token: None,
+        close: None,
     })
 }
 
@@ -331,7 +338,8 @@ mod tests {
             sound: Sound::Mirror,
             move_playing: false,
         };
-        let capture = pollster::block_on(start(None, setup, "test", (1920, 1080), 30));
+        let capture =
+            pollster::block_on(start(None, Screen::Mirror, setup, "test", (1920, 1080), 30));
         let mut capture = match capture {
             Ok(c) => c,
             Err(e) => panic!("capture did not start: {e}"),

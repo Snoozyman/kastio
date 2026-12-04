@@ -18,8 +18,8 @@ use pw::spa;
 
 use super::super::default_sink::DefaultSink;
 use super::{
-    AUDIO_CHANNELS, AUDIO_RATE, AudioChunk, Capture, CaptureError, PixelFormat, ScreenFrame, Sound,
-    SoundSetup,
+    AUDIO_CHANNELS, AUDIO_RATE, AudioChunk, Capture, CaptureError, PixelFormat, Screen,
+    ScreenFrame, Sound, SoundSetup,
 };
 use spa::param::format::{FormatProperties, MediaSubtype, MediaType};
 use spa::param::video::VideoFormat;
@@ -43,12 +43,11 @@ fn pixel_format(format: VideoFormat) -> Option<PixelFormat> {
     }
 }
 
-/// The PipeWire loop and the portal session behind a [`Capture`].
+/// The PipeWire loop behind a [`Capture`]; the portal session lives in its
+/// `close`.
 struct Running {
     stop: pw::channel::Sender<()>,
     thread: Option<JoinHandle<()>>,
-    // Keeps the portal session open for as long as capture runs.
-    _session: Box<dyn std::any::Any + Send>,
 }
 
 impl Drop for Running {
@@ -61,24 +60,57 @@ impl Drop for Running {
     }
 }
 
+/// Whether the portal can add a virtual display, which KDE Plasma's and
+/// GNOME's can and wlroots' cannot.
+/// A portal that has not answered by then (being started by D-Bus, or
+/// missing) counts as unable, so the app never waits long for it.
+pub async fn can_extend() -> bool {
+    let ask = async {
+        let proxy = Screencast::new().await.ok()?;
+        let types = proxy.available_source_types().await.ok()?;
+        Some(types.contains(SourceType::Virtual))
+    };
+    tokio::time::timeout(PORTAL_ANSWER, ask)
+        .await
+        .ok()
+        .flatten()
+        .unwrap_or(false)
+}
+
+/// How long [`can_extend`] waits for the portal.
+const PORTAL_ANSWER: Duration = Duration::from_secs(2);
+
 /// Asks the portal for a screen (silently when `restore_token` is still
-/// valid) and starts capturing it and the sound `sound` picks. `device` names
-/// the output device in sound settings. The portal sends the screen at its
-/// own size and rate, so `_bounds` and `_fps` are left to the encoder.
+/// valid) and starts capturing it and the sound `sound` picks. For
+/// [`Screen::Extend`] the desktop adds a display, shown in its display
+/// settings, and removes it when the capture stops. `device` names the
+/// output device in sound settings. The portal sends the screen at its own
+/// size and rate, so `_bounds` and `_fps` are left to the encoder.
 pub async fn start(
     restore_token: Option<&str>,
+    screen: Screen,
     sound: SoundSetup,
     device: &str,
     _bounds: (u32, u32),
     _fps: u32,
 ) -> Result<Capture, CaptureError> {
     let proxy = Screencast::new().await?;
+    let source = match screen {
+        Screen::Mirror => SourceType::Monitor,
+        Screen::Extend => {
+            let available = proxy.available_source_types().await?;
+            if !available.contains(SourceType::Virtual) {
+                return Err(CaptureError::NoExtend);
+            }
+            SourceType::Virtual
+        }
+    };
     let session = proxy.create_session().await?;
     proxy
         .select_sources(
             &session,
             CursorMode::Embedded,
-            SourceType::Monitor.into(),
+            source.into(),
             false,
             restore_token,
             PersistMode::ExplicitlyRevoked,
@@ -124,8 +156,14 @@ pub async fn start(
         _running: Box::new(Running {
             stop,
             thread: Some(thread),
-            _session: Box::new((proxy, session)),
         }),
+        // Holds the session open until then. Dropping a session does not
+        // close it; only the end of the process would, and with it a
+        // display added for the cast.
+        close: Some(Box::pin(async move {
+            let _ = session.close().await;
+            drop(proxy);
+        })),
         video: Some(video),
         audio: Some(audio),
         reported_size: size,
@@ -460,6 +498,60 @@ fn run_loop(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// How many virtual outputs KDE's display settings list.
+    fn virtual_outputs() -> usize {
+        let out = std::process::Command::new("kscreen-doctor")
+            .arg("-o")
+            .output()
+            .expect("kscreen-doctor");
+        String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .filter(|l| l.contains("Output:") && l.contains("Virtual"))
+            .count()
+    }
+
+    /// Needs a KDE Plasma session and `kscreen-doctor`; the portal may ask
+    /// once. Extending adds a display that the display settings list and
+    /// that sends pictures, and stopping removes it.
+    #[test]
+    #[ignore = "needs a KDE Plasma session"]
+    fn extend_adds_a_display_while_capturing_and_removes_it_after() {
+        let runtime = tokio::runtime::Runtime::new().expect("runtime");
+        let _entered = runtime.enter();
+        let before = virtual_outputs();
+        let sound = SoundSetup {
+            sound: Sound::Mirror,
+            move_playing: false,
+        };
+        let starting = start(None, Screen::Extend, sound, "test", (1920, 1080), 30);
+        let mut capture = runtime.block_on(starting).expect("capture");
+        assert_eq!(virtual_outputs(), before + 1, "no display was added");
+        let frames = capture.take_video().expect("video");
+        assert!(
+            frames.recv_timeout(Duration::from_secs(5)).is_ok(),
+            "the display sent no picture"
+        );
+        drop(frames);
+        let token = capture.restore_token.clone();
+        runtime.block_on(capture.close());
+        std::thread::sleep(Duration::from_secs(1));
+        assert_eq!(virtual_outputs(), before, "the display stayed");
+
+        // The next cast restores the session from its token.
+        let token = token.expect("restore token");
+        let starting = start(
+            Some(&token),
+            Screen::Extend,
+            sound,
+            "test",
+            (1920, 1080),
+            30,
+        );
+        let again = runtime.block_on(starting).expect("restored capture");
+        assert_eq!(virtual_outputs(), before + 1, "no display on restore");
+        runtime.block_on(again.close());
+    }
 
     /// A 16-bit stereo WAV file of a 440 Hz tone at half scale.
     fn tone_wav(seconds: u32) -> Vec<u8> {

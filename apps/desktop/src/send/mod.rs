@@ -27,7 +27,7 @@ mod hwenc;
 pub mod quality;
 pub mod saved;
 
-pub use capture::Sound;
+pub use capture::{Screen, Sound, can_extend};
 
 use std::net::{IpAddr, Ipv4Addr, UdpSocket};
 use std::process::ExitCode;
@@ -51,8 +51,9 @@ type Result<T = ()> = std::result::Result<T, String>;
 
 /// How long the network is searched for TVs.
 const SCAN: Duration = Duration::from_secs(3);
-const USAGE: &str = "usage: kastio cast [--tv NAME] [--resolution 720p|1080p|1440p|4k] \
-                     [--fps 30|60] [--sound output|mirror] [--move-playing on|off] [--list]";
+const USAGE: &str = "usage: kastio cast [--tv NAME] [--screen mirror|extend] \
+                     [--resolution 720p|1080p|1440p|4k] [--fps 30|60] [--sound output|mirror] \
+                     [--move-playing on|off] [--list]";
 const AUDIO_BITRATE: u32 = 128_000;
 /// How long the cast waits for PipeWire to report the screen's real size.
 const SIZE_WAIT: Duration = Duration::from_secs(2);
@@ -66,6 +67,7 @@ const BYE_GRACE: Duration = Duration::from_millis(200);
 struct Args {
     tv: Option<String>,
     list: bool,
+    screen: Option<Screen>,
     resolution: Option<Resolution>,
     fps: Option<u32>,
     sound: Option<Sound>,
@@ -83,6 +85,11 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Args> {
         match arg.as_str() {
             "--tv" => parsed.tv = Some(value()?),
             "--list" => parsed.list = true,
+            "--screen" => {
+                let v = value()?;
+                parsed.screen =
+                    Some(Screen::parse(&v).ok_or_else(|| format!("unknown screen {v}\n{USAGE}"))?);
+            }
             "--resolution" => {
                 let v = value()?;
                 parsed.resolution = Some(
@@ -298,6 +305,17 @@ async fn restore(device: &Device, launched: &Launched, saved: &Saved) {
     }
 }
 
+/// Mirror or extend: `--screen` as given, else the saved choice. A saved
+/// "extend" made on a desktop that could add a display mirrors on one that
+/// cannot, where the tray offers no way to change it back.
+fn choose_screen(asked: Option<Screen>, saved: Screen, can_extend: bool) -> Screen {
+    match (asked, saved) {
+        (Some(screen), _) => screen,
+        (None, Screen::Extend) if !can_extend => Screen::Mirror,
+        (None, screen) => screen,
+    }
+}
+
 async fn cast(args: Args) -> Result {
     let mut saved = Saved::load();
     let devices = search::scan(SCAN)
@@ -320,11 +338,13 @@ async fn cast(args: Args) -> Result {
         sound: args.sound.unwrap_or_else(|| saved.sound()),
         move_playing: args.move_playing.unwrap_or_else(|| saved.move_playing()),
     };
+    let screen = choose_screen(args.screen, saved.screen(), capture::can_extend().await);
     let resolution = args.resolution.unwrap_or_else(|| saved.resolution());
     let fps = args.fps.unwrap_or_else(|| saved.fps());
     // Capture that can scale (macOS) delivers no more than the chosen frame.
     let capture = capture::start(
-        saved.restore_token.as_deref(),
+        saved.restore_token_for(screen).as_deref(),
+        screen,
         sound,
         &device.name,
         resolution.frame(),
@@ -333,7 +353,9 @@ async fn cast(args: Args) -> Result {
     .await
     .map_err(|e| e.to_string())?;
     if capture.restore_token.is_some() {
-        saved.restore_token.clone_from(&capture.restore_token);
+        saved
+            .restore_token_for(screen)
+            .clone_from(&capture.restore_token);
     }
     saved.last = Some(device.id.clone());
     saved.store();
@@ -394,7 +416,7 @@ async fn cast(args: Args) -> Result {
     let ended = follow(&source, &mut events, &video_control, &audio_control).await;
     drop(video_control);
     drop(audio_control);
-    drop(capture);
+    capture.close().await;
     let _ = video_thread.join();
     let _ = audio_thread.join();
     if matches!(device.kind, DeviceKind::LgTv) {
@@ -867,6 +889,35 @@ mod tests {
     fn parse_args_reads_the_sound_choice() {
         let args = parse(&["--sound", "mirror"]).expect("args");
         assert_eq!(args.sound, Some(Sound::Mirror));
+    }
+
+    #[test]
+    fn parse_args_reads_screen_extend() {
+        let args = parse(&["--screen", "extend"]).expect("args");
+        assert_eq!(args.screen, Some(Screen::Extend));
+    }
+
+    #[test]
+    fn a_saved_extend_mirrors_where_the_desktop_cannot_extend() {
+        assert_eq!(choose_screen(None, Screen::Extend, false), Screen::Mirror);
+    }
+
+    #[test]
+    fn an_asked_extend_is_kept_so_the_capture_reports_why_it_cannot() {
+        assert_eq!(
+            choose_screen(Some(Screen::Extend), Screen::Mirror, false),
+            Screen::Extend
+        );
+    }
+
+    #[test]
+    fn a_saved_extend_is_kept_where_the_desktop_can_extend() {
+        assert_eq!(choose_screen(None, Screen::Extend, true), Screen::Extend);
+    }
+
+    #[test]
+    fn parse_args_rejects_an_unknown_screen() {
+        assert!(parse(&["--screen", "span"]).is_err());
     }
 
     #[test]

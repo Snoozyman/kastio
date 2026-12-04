@@ -98,6 +98,15 @@ Kastio is published from the public GitHub repository `Snoozyman/kastio`.
 - **Secrets:** the APK key (`KASTIO_KEYSTORE_BASE64`, `KASTIO_KEYSTORE_PASSWORD`, `KASTIO_KEY_PASSWORD`) and the passphrase of `.github/webos-sysroot.tar.xz.gpg` (`KASTIO_WEBOS_SYSROOT_PASSPHRASE`), the TV's glibc that the native receiver links against. It is too large for a secret, so it is committed encrypted.
 - **Update checks:** the desktop app (tray) and the Android `foss` build (settings) ask GitHub at most once a day for the latest release, through the redirect of `/releases/latest`, and offer the release page when it is newer. A switch turns it off. The Play build leaves updates to the store; the TVs get them from Homebrew Channel.
 
+### Scope change: extend the desktop to the TV (approved 2026-12-04)
+
+The Linux sender can cast a new display instead of mirroring a screen: the TV becomes an extra monitor that windows are dragged onto.
+
+- **How:** the ScreenCast portal's virtual source (`SourceType::Virtual`). The compositor adds a display, listed in the desktop's display settings, and removes it when the portal session closes. Checked on KDE Plasma 6.8: KWin adds `Virtual-virtual-xdp-kde-…` at 1920x1080 (scale 1.5) to the right of the other screens. GNOME's portal offers the same source; not tested yet.
+- **Where:** offered only when the portal lists the virtual source, so not on wlroots desktops (Sway, Hyprland) or X11. Headless outputs on Sway (`swaymsg create_output`) and Hyprland (`hyprctl output create headless`) could follow. macOS has no public API for a virtual display (only the private `CGVirtualDisplay`), so the Mac keeps mirroring; Android cannot add a display other apps use.
+- **Choice:** the tray's Screen submenu and `kastio cast --screen mirror|extend`, remembered in `sender.json` with a portal restore token of its own. Mirroring stays the default.
+- **Ending:** the cast closes the portal session explicitly (`Capture::close`); dropping an ashpd session does not close it, and the display would stay until the process ends.
+
 ### Android app
 
 The app has two surfaces and nothing else: a tile in the Quick Settings panel, where the built-in cast button lives, and one settings screen.

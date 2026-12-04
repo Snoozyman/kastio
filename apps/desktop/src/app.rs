@@ -92,6 +92,7 @@ fn remember(change: impl FnOnce(&mut Saved)) {
 /// and hands the rest back.
 fn settle(tray: Option<&Tray>, action: Option<Action>) -> Option<Action> {
     match action? {
+        Action::SetScreen(screen) => remember(|s| s.screen = Some(screen.key().into())),
         Action::SetResolution(r) => remember(|s| s.resolution = Some(r.key().into())),
         Action::SetFps(fps) => remember(|s| s.fps = Some(fps)),
         Action::SetSound(sound) => remember(|s| s.sound = Some(sound.key().into())),
@@ -239,6 +240,8 @@ pub fn run(name: Option<String>) -> ExitCode {
     // Without a tray (a desktop without one) the app still works from a terminal.
     let saved = Saved::load();
     let choices = tray::Choices {
+        screen: saved.screen(),
+        can_extend: runtime.block_on(crate::send::can_extend()),
         resolution: saved.resolution(),
         fps: saved.fps(),
         sound: saved.sound(),
