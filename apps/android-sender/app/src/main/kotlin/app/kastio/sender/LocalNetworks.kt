@@ -3,6 +3,7 @@ package app.kastio.sender
 
 import android.content.Context
 import android.net.ConnectivityManager
+import android.net.Network
 import android.net.NetworkCapabilities
 import android.util.Log
 import java.net.Inet4Address
@@ -11,15 +12,16 @@ import java.net.NetworkInterface
 import java.net.SocketException
 
 /**
- * The phone's IPv4 addresses on the networks a TV or a laptop can share with
- * it: the Wi-Fi it joined, and the networks it shares itself (hotspot, USB or
- * Bluetooth tethering).
+ * The phone's IPv4 addresses on local networks a TV or a laptop can share
+ * with it: the Wi-Fi it joined, and the networks it shares itself (hotspot,
+ * USB or Bluetooth tethering).
  *
- * Android lists only the networks the phone joined. A shared network is an
- * interface that belongs to none of them. Apps reach the devices on it
- * without binding to a network: netd routes traffic for directly connected
- * tethering subnets ahead of the default network (the `local_network` table,
- * RULE_PRIORITY_LOCAL_NETWORK in system/netd RouteController.h).
+ * How Android lists a shared network varies: older versions do not list it
+ * at all, newer ones list the hotspot as a Wi-Fi network whose routing table
+ * holds only its own subnet, so multicast to it fails with ENETUNREACH. Both
+ * are found here as interface addresses with a real subnet, and the devices
+ * on them are reached by unicast and subnet broadcast, which need no route
+ * beyond that subnet.
  */
 object LocalNetworks {
     private const val TAG = "Kastio"
@@ -29,19 +31,26 @@ object LocalNetworks {
 
     /** True when [peer] is in the subnet of [local]. */
     fun inSubnet(local: Address, peer: Inet4Address): Boolean {
-        val prefix = local.prefix.coerceIn(0, 32)
-        if (prefix == 0) return true
-        val mask = (-1 shl (32 - prefix))
+        val mask = mask(local.prefix)
         return (toInt(local.address) and mask) == (toInt(peer) and mask)
+    }
+
+    /** The subnet's broadcast address, which reaches every device on it. */
+    fun broadcast(local: Address): Inet4Address {
+        val value = toInt(local.address) or mask(local.prefix).inv()
+        val bytes = ByteArray(4) { i -> (value ushr (24 - 8 * i)).toByte() }
+        return InetAddress.getByAddress(bytes) as Inet4Address
     }
 
     /** The address in [addresses] on the same subnet as [peer], the one [peer] can reach. */
     fun addressFacing(addresses: List<Address>, peer: Inet4Address): Address? =
         addresses.firstOrNull { inSubnet(it, peer) }
 
-    /** The addresses on interfaces that belong to no network the phone joined. */
-    fun shared(addresses: List<Address>, joinedInterfaces: Set<String>): List<Address> =
-        addresses.filter { it.interfaceName !in joinedInterfaces }
+    /**
+     * The addresses on local networks: a subnet with room for other devices.
+     * A /31 or /32 is a point-to-point link such as mobile data.
+     */
+    fun lan(addresses: List<Address>): List<Address> = addresses.filter { it.prefix in 8..30 }
 
     /** A literal IPv4 address, or null; never a name lookup. */
     fun parseIpv4(host: String): Inet4Address? {
@@ -53,6 +62,11 @@ object LocalNetworks {
             bytes[i] = value.toByte()
         }
         return InetAddress.getByAddress(bytes) as Inet4Address
+    }
+
+    private fun mask(prefix: Int): Int = when (val p = prefix.coerceIn(0, 32)) {
+        0 -> 0
+        else -> -1 shl (32 - p)
     }
 
     private fun toInt(address: Inet4Address): Int =
@@ -72,45 +86,58 @@ object LocalNetworks {
         emptyList()
     }
 
-    /** The interfaces of the networks the phone joined: Wi-Fi, mobile data, VPN. */
-    private fun joinedInterfaces(context: Context): Set<String> {
-        val cm = context.getSystemService(ConnectivityManager::class.java)
-        return cm.allNetworks.mapNotNull { cm.getLinkProperties(it)?.interfaceName }.toSet()
+    /** The phone's addresses on local networks, logged for diagnosis. */
+    fun lan(context: Context): List<Address> {
+        val all = all()
+        val lan = lan(all)
+        val networks = networksByInterface(context).keys
+        Log.i(TAG, "networks: interfaces ${all.joinToString { "${it.interfaceName}=${it.address.hostAddress}/${it.prefix}" }}; listed $networks; local ${lan.map { it.interfaceName }}")
+        return lan
     }
 
-    /** The phone's addresses on the networks it shares (hotspot, USB or Bluetooth tethering). */
-    fun shared(context: Context): List<Address> {
-        val all = all()
-        val joined = joinedInterfaces(context)
-        val shared = shared(all, joined)
-        Log.i(TAG, "networks: interfaces ${all.joinToString { "${it.interfaceName}=${it.address.hostAddress}/${it.prefix}" }}; joined $joined; shared ${shared.map { it.interfaceName }}")
-        return shared
+    /** Android's networks by interface name; a network the phone shares may be missing. */
+    fun networksByInterface(context: Context): Map<String, Network> {
+        val cm = context.getSystemService(ConnectivityManager::class.java)
+        return cm.allNetworks.mapNotNull { network ->
+            cm.getLinkProperties(network)?.interfaceName?.let { it to network }
+        }.toMap()
+    }
+
+    /** The Wi-Fi network, so traffic does not leave over mobile data or a VPN. */
+    fun wifiNetwork(context: Context): Network? {
+        val cm = context.getSystemService(ConnectivityManager::class.java)
+        return cm.allNetworks.firstOrNull { network ->
+            cm.getNetworkCapabilities(network)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+        }
+    }
+
+    /**
+     * The network to reach [host] over: the one on its subnet, none when its
+     * subnet is on an interface Android does not list (the routing rules
+     * reach it), and the Wi-Fi network for a host on no local subnet.
+     */
+    fun networkFor(context: Context, host: String): Network? {
+        val peer = parseIpv4(host) ?: return wifiNetwork(context)
+        val local = addressFacing(lan(all()), peer) ?: return wifiNetwork(context)
+        return networksByInterface(context)[local.interfaceName]
     }
 
     /** The phone's address on the Wi-Fi network it joined. */
-    fun wifi(context: Context): Inet4Address? {
+    private fun wifi(context: Context): Inet4Address? {
         val cm = context.getSystemService(ConnectivityManager::class.java)
-        val network = cm.allNetworks.firstOrNull {
-            cm.getNetworkCapabilities(it)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
-        } ?: return null
+        val network = wifiNetwork(context) ?: return null
         return cm.getLinkProperties(network)?.linkAddresses
             ?.map { it.address }
             ?.firstOrNull { it is Inet4Address && !it.isLoopbackAddress } as Inet4Address?
     }
 
-    /** True when [host] is on a network the phone shares rather than joined. */
-    fun isOnShared(context: Context, host: String): Boolean {
-        val peer = parseIpv4(host) ?: return false
-        return addressFacing(shared(context), peer) != null
-    }
-
     /**
      * The address [host] can reach this phone on: the one on its subnet, else
-     * the Wi-Fi address, else a shared network's.
+     * the Wi-Fi address, else any local network's.
      */
     fun addressFor(context: Context, host: String?): String? {
         val peer = host?.let(::parseIpv4)
-        val facing = peer?.let { addressFacing(all(), it) }?.address
-        return (facing ?: wifi(context) ?: shared(context).firstOrNull()?.address)?.hostAddress
+        val facing = peer?.let { addressFacing(lan(all()), it) }?.address
+        return (facing ?: wifi(context) ?: lan(all()).firstOrNull()?.address)?.hostAddress
     }
 }

@@ -2,9 +2,7 @@
 package app.kastio.sender
 
 import android.content.Context
-import android.net.ConnectivityManager
 import android.net.Network
-import android.net.NetworkCapabilities
 import android.util.Log
 import java.io.ByteArrayOutputStream
 import java.net.DatagramPacket
@@ -42,34 +40,39 @@ object Discovery {
     private const val HTTP_TIMEOUT_MS = 2000
 
     /**
-     * Where a search goes out: the Wi-Fi network the phone joined, or a
-     * network it shares (hotspot, USB or Bluetooth tethering), which Android
-     * does not list as a [Network].
+     * Where a search goes out: one of the phone's local networks, Wi-Fi it
+     * joined or one it shares (hotspot, USB or Bluetooth tethering).
+     * [network] is Android's network for it, null when Android does not list it.
      */
-    private sealed interface Path {
-        /** The network to fetch descriptions over; null follows the routing rules. */
-        val network: Network?
-
-        data class Joined(override val network: Network?) : Path
-        data class Shared(val local: LocalNetworks.Address) : Path {
-            override val network: Network? get() = null
-        }
+    private data class Path(val local: LocalNetworks.Address?, val network: Network?) {
+        override fun toString() = local?.let { "${it.interfaceName} ${it.address.hostAddress}/${it.prefix}" } ?: "the default network"
     }
 
     private fun paths(context: Context): List<Path> {
-        val wifi = wifiNetwork(context)?.let { Path.Joined(it) }
-        val shared = LocalNetworks.shared(context).map { Path.Shared(it) }
-        // With neither, search the default network as before.
-        return listOfNotNull(wifi).plus(shared).ifEmpty { listOf(Path.Joined(null)) }
+        val networks = LocalNetworks.networksByInterface(context)
+        val lan = LocalNetworks.lan(context).map { Path(it, networks[it.interfaceName]) }
+        // With no local network, search Wi-Fi (or the default network) as before.
+        return lan.ifEmpty { listOf(Path(null, LocalNetworks.wifiNetwork(context))) }
     }
 
-    private fun open(path: Path): DatagramSocket = when (path) {
-        is Path.Joined -> DatagramSocket().also { socket -> path.network?.bindSocket(socket) }
-        is Path.Shared -> MulticastSocket(InetSocketAddress(path.local.address, 0)).also { socket ->
-            // Without this the search follows the default route, out over mobile data.
-            NetworkInterface.getByName(path.local.interfaceName)?.let { socket.networkInterface = it }
+    private fun open(path: Path): MulticastSocket {
+        val bind = path.local?.let { InetSocketAddress(it.address, 0) } ?: InetSocketAddress(0)
+        return MulticastSocket(bind).also { socket ->
+            socket.broadcast = true
+            path.network?.bindSocket(socket)
+            // Without this a multicast search follows the default route, out over mobile data.
+            path.local?.let { NetworkInterface.getByName(it.interfaceName) }?.let { socket.networkInterface = it }
         }
     }
+
+    /**
+     * Where a search is sent: the SSDP group, and on a local network also its
+     * broadcast address. A hotspot's routing table can lack a route for the
+     * group (ENETUNREACH); broadcast needs none, and SSDP listeners bound to
+     * every address on port 1900 receive it.
+     */
+    private fun targets(path: Path): List<InetAddress> =
+        listOfNotNull(InetAddress.getByName(Ssdp.ADDRESS), path.local?.let(LocalNetworks::broadcast))
 
     fun scan(context: Context, duration: Duration = 3.seconds): Flow<Device> = channelFlow {
         val seen = java.util.Collections.synchronizedSet(mutableSetOf<String>())
@@ -97,17 +100,20 @@ object Discovery {
         open(path).use { socket ->
             socket.soTimeout = RECEIVE_TIMEOUT_MS
             Log.i(TAG, "discovery: searching on $path from ${socket.localSocketAddress}")
-            val group = InetAddress.getByName(Ssdp.ADDRESS)
+            // A target that fails once (no route) is dropped; the path fails only when all do.
+            val targets = targets(path).toMutableList()
             val buffer = ByteArray(2048)
             val started = TimeSource.Monotonic.markNow()
             var nextSearch = started
             while (started.elapsedNow() < duration) {
                 ensureActive()
                 if (nextSearch.hasPassedNow()) {
-                    for (kind in DeviceKind.entries) {
-                        val message = Ssdp.search(kind)
-                        socket.send(DatagramPacket(message, message.size, group, Ssdp.PORT))
+                    val failed = sendSearches(socket, targets)
+                    for ((target, error) in failed) {
+                        Log.i(TAG, "discovery: cannot send to ${target.hostAddress} on $path: ${error.message}")
+                        targets.remove(target)
                     }
+                    if (targets.isEmpty()) throw failed.last().second
                     nextSearch += RESEND
                 }
                 val packet = DatagramPacket(buffer, buffer.size)
@@ -129,6 +135,20 @@ object Discovery {
             }
         }
     }
+
+    /** Sends one search per device kind to each target; returns the targets that failed. */
+    private fun sendSearches(socket: DatagramSocket, targets: List<InetAddress>): List<Pair<InetAddress, java.io.IOException>> =
+        targets.mapNotNull { target ->
+            try {
+                for (kind in DeviceKind.entries) {
+                    val message = Ssdp.search(kind)
+                    socket.send(DatagramPacket(message, message.size, target, Ssdp.PORT))
+                }
+                null
+            } catch (e: java.io.IOException) {
+                target to e
+            }
+        }
 
     /** Looks for one device by id, so a saved device's current address is used. */
     suspend fun find(context: Context, id: String, timeout: Duration = 4.seconds): Device? =
@@ -177,19 +197,6 @@ object Discovery {
         return connection
     }
 
-    /**
-     * The network to reach the device at [host] over: none for a device on a
-     * network the phone shares (the routing rules reach it, and binding to
-     * Wi-Fi would not), else the Wi-Fi network.
-     */
-    fun networkFor(context: Context, host: String): Network? =
-        if (LocalNetworks.isOnShared(context, host)) null else wifiNetwork(context)
-
-    /** The Wi-Fi network, so traffic does not leave over mobile data or a VPN. */
-    private fun wifiNetwork(context: Context): Network? {
-        val cm = context.getSystemService(ConnectivityManager::class.java)
-        return cm.allNetworks.firstOrNull { network ->
-            cm.getNetworkCapabilities(network)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
-        }
-    }
+    /** The network to reach the device at [host] over; see [LocalNetworks.networkFor]. */
+    fun networkFor(context: Context, host: String): Network? = LocalNetworks.networkFor(context, host)
 }
