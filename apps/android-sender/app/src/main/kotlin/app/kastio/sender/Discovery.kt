@@ -96,6 +96,7 @@ object Discovery {
     ) = coroutineScope {
         open(path).use { socket ->
             socket.soTimeout = RECEIVE_TIMEOUT_MS
+            Log.i(TAG, "discovery: searching on $path from ${socket.localSocketAddress}")
             val group = InetAddress.getByName(Ssdp.ADDRESS)
             val buffer = ByteArray(2048)
             val started = TimeSource.Monotonic.markNow()
@@ -117,8 +118,13 @@ object Discovery {
                 }
                 val host = packet.address.hostAddress ?: continue
                 val text = String(packet.data, packet.offset, packet.length, Charsets.UTF_8)
-                val reply = Ssdp.parseReply(text, host) ?: continue
+                val reply = Ssdp.parseReply(text, host)
+                if (reply == null) {
+                    Log.i(TAG, "discovery: ignored a reply from $host: ${text.lineSequence().firstOrNull()}")
+                    continue
+                }
                 if (!seen.add(reply.id)) continue
+                Log.i(TAG, "discovery: ${reply.kind} at $host on $path")
                 found(reply, host)
             }
         }

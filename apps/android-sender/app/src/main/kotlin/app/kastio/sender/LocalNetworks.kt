@@ -79,7 +79,13 @@ object LocalNetworks {
     }
 
     /** The phone's addresses on the networks it shares (hotspot, USB or Bluetooth tethering). */
-    fun shared(context: Context): List<Address> = shared(all(), joinedInterfaces(context))
+    fun shared(context: Context): List<Address> {
+        val all = all()
+        val joined = joinedInterfaces(context)
+        val shared = shared(all, joined)
+        Log.i(TAG, "networks: interfaces ${all.joinToString { "${it.interfaceName}=${it.address.hostAddress}/${it.prefix}" }}; joined $joined; shared ${shared.map { it.interfaceName }}")
+        return shared
+    }
 
     /** The phone's address on the Wi-Fi network it joined. */
     fun wifi(context: Context): Inet4Address? {
