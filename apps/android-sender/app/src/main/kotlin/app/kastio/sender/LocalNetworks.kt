@@ -91,7 +91,7 @@ object LocalNetworks {
         val all = all()
         val lan = lan(all)
         val networks = networksByInterface(context).keys
-        Log.i(TAG, "networks: interfaces ${all.joinToString { "${it.interfaceName}=${it.address.hostAddress}/${it.prefix}" }}; listed $networks; local ${lan.map { it.interfaceName }}")
+        debugLog { "networks: interfaces ${all.joinToString { "${it.interfaceName}=${it.address.hostAddress}/${it.prefix}" }}; listed $networks; local ${lan.map { it.interfaceName }}" }
         return lan
     }
 
