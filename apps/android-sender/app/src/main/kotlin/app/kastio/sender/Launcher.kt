@@ -39,7 +39,7 @@ object Launcher {
     suspend fun restore(context: Context, device: Device, appId: String) = withContext(Dispatchers.IO) {
         val key = device.ssapKey ?: return@withContext
         try {
-            SsapClient.connect(Discovery.wifiNetwork(context), device.host).use { tv ->
+            SsapClient.connect(Discovery.networkFor(context, device.host), device.host).use { tv ->
                 tv.register(key) { /* a known key does not prompt */ }
                 tv.launch(appId)
             }
@@ -55,7 +55,7 @@ object Launcher {
     suspend fun launchMedia(context: Context, device: Device, url: String, onPrompt: () -> Unit) =
         withContext(Dispatchers.IO) {
             if (device.kind != DeviceKind.LG_TV) throw LaunchException(context.getString(R.string.share_needs_tv))
-            SsapClient.connect(Discovery.wifiNetwork(context), device.host).use { tv ->
+            SsapClient.connect(Discovery.networkFor(context, device.host), device.host).use { tv ->
                 val key = tv.register(device.ssapKey, onPrompt)
                 if (key != device.ssapKey) Devices.saveSsapKey(context, device.id, key)
                 tv.launch(Ssap.WEB_RECEIVER, JSONObject().put("media", url))
@@ -69,7 +69,7 @@ object Launcher {
         } catch (e: JSONException) {
             throw LaunchException("bad launch parameters: ${e.message}")
         }
-        SsapClient.connect(Discovery.wifiNetwork(context), device.host).use { tv ->
+        SsapClient.connect(Discovery.networkFor(context, device.host), device.host).use { tv ->
             val key = tv.register(device.ssapKey, onPrompt)
             if (key != device.ssapKey) Devices.saveSsapKey(context, device.id, key)
             val receiver = tv.receiverId()
@@ -84,7 +84,7 @@ object Launcher {
     /** A Kastio sink takes the launch parameters by POST to `launch` beside its description. */
     private fun postLaunch(context: Context, device: Device, launchParams: String) {
         val url = URL(URL(device.location), "launch")
-        val connection = Discovery.open(Discovery.wifiNetwork(context), url)
+        val connection = Discovery.open(Discovery.networkFor(context, device.host), url)
         try {
             connection.requestMethod = "POST"
             connection.doOutput = true

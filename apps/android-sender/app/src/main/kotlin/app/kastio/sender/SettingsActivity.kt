@@ -192,12 +192,17 @@ class SettingsFragment : PreferenceFragmentCompat() {
             dialog.setOnDismissListener { search?.cancel() }
             dialog.show()
             search = lifecycleScope.launch {
-                Discovery.scan(context, 1.minutes).collect { device ->
-                    if (found.none { it.id == device.id }) {
-                        found += device
-                        adapter.add(label(device))
-                        dialog.setTitle(R.string.picker_title)
+                try {
+                    Discovery.scan(context, 1.minutes).collect { device ->
+                        if (found.none { it.id == device.id }) {
+                            found += device
+                            adapter.add(label(device))
+                            dialog.setTitle(R.string.picker_title)
+                        }
                     }
+                } catch (e: java.io.IOException) {
+                    // A search that cannot run finds nothing; it must not close the app.
+                    android.util.Log.w("Kastio", "search failed", e)
                 }
                 if (found.isEmpty()) dialog.setTitle(R.string.picker_none)
             }
