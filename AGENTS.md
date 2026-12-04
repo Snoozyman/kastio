@@ -81,6 +81,9 @@ Ask before changing any licence file, licence field or the Play Billing exceptio
    `chore`, `revert`. A `fix` names the commit that caused the bug (`fix: … caused by #<hash>`).
    Add a body of 2 to 4 lines only when the subject cannot explain the change. Keep the
    `Co-Authored-By` trailer last.
+7. Commits in a pull request carry a DCO `Signed-off-by` line (`git commit -s`), put before
+   the `Co-Authored-By` trailer; the DCO check fails without it. `CONTRIBUTING.md` says
+   which licence a contribution takes.
 
 ## Repository layout
 
