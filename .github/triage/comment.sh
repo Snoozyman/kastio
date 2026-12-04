@@ -14,6 +14,19 @@ if [[ -e "$(dirname "$0")/commented" ]]; then
   echo "already replied once" >&2
   exit 2
 fi
+# The reply is public: never post anything that looks like a credential,
+# whatever the issue talked the assistant into.
+for secret in "${CLAUDE_CODE_OAUTH_TOKEN:-}" "${ANTHROPIC_API_KEY:-}" "${GH_TOKEN:-}" \
+  "${GITHUB_TOKEN:-}" "${ACTIONS_RUNTIME_TOKEN:-}" "${ACTIONS_ID_TOKEN_REQUEST_TOKEN:-}"; do
+  if [[ -n "$secret" && "$1" == *"$secret"* ]]; then
+    echo "refused: the reply contains a credential" >&2
+    exit 2
+  fi
+done
+if [[ "$1" =~ sk-ant-|gh[pousr]_[A-Za-z0-9]{20}|github_pat_|eyJ[A-Za-z0-9_-]{20,}\. ]]; then
+  echo "refused: the reply contains something that looks like a credential" >&2
+  exit 2
+fi
 printf '%s\n\n<sub>Automated first reply. A maintainer reads every issue.</sub>\n' "$1" |
   gh issue comment "$ISSUE" --body-file -
 touch "$(dirname "$0")/commented"
