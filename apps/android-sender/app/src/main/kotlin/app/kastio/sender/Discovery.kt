@@ -84,7 +84,7 @@ object Discovery {
                     }
                 } catch (e: java.io.IOException) {
                     // One network failing (no route, interface gone) must not end the others.
-                    Log.i(TAG, "discovery: cannot search on $path: ${e.message}")
+                    Log.w(TAG, "discovery: cannot search on $path: ${e.message}")
                 }
             }
         }
@@ -99,7 +99,7 @@ object Discovery {
     ) = coroutineScope {
         open(path).use { socket ->
             socket.soTimeout = RECEIVE_TIMEOUT_MS
-            Log.i(TAG, "discovery: searching on $path from ${socket.localSocketAddress}")
+            debugLog { "discovery: searching on $path from ${socket.localSocketAddress}" }
             // A target that fails once (no route) is dropped; the path fails only when all do.
             val targets = targets(path).toMutableList()
             val buffer = ByteArray(2048)
@@ -110,7 +110,7 @@ object Discovery {
                 if (nextSearch.hasPassedNow()) {
                     val failed = sendSearches(socket, targets)
                     for ((target, error) in failed) {
-                        Log.i(TAG, "discovery: cannot send to ${target.hostAddress} on $path: ${error.message}")
+                        debugLog { "discovery: cannot send to ${target.hostAddress} on $path: ${error.message}" }
                         targets.remove(target)
                     }
                     if (targets.isEmpty()) throw failed.last().second
@@ -126,11 +126,11 @@ object Discovery {
                 val text = String(packet.data, packet.offset, packet.length, Charsets.UTF_8)
                 val reply = Ssdp.parseReply(text, host)
                 if (reply == null) {
-                    Log.i(TAG, "discovery: ignored a reply from $host: ${text.lineSequence().firstOrNull()}")
+                    debugLog { "discovery: ignored a reply from $host: ${text.lineSequence().firstOrNull()}" }
                     continue
                 }
                 if (!seen.add(reply.id)) continue
-                Log.i(TAG, "discovery: ${reply.kind} at $host on $path")
+                debugLog { "discovery: ${reply.kind} at $host on $path" }
                 found(reply, host)
             }
         }
@@ -199,4 +199,16 @@ object Discovery {
 
     /** The network to reach the device at [host] over; see [LocalNetworks.networkFor]. */
     fun networkFor(context: Context, host: String): Network? = LocalNetworks.networkFor(context, host)
+}
+
+/** The log tag; `adb logcat -s Kastio` shows the app's lines. */
+internal const val LOG_TAG = "Kastio"
+
+/**
+ * Logs a detail line only when debug logging is on for the tag, which
+ * `adb shell setprop log.tag.Kastio DEBUG` does (off by default). The message
+ * is built only then.
+ */
+internal inline fun debugLog(message: () -> String) {
+    if (Log.isLoggable(LOG_TAG, Log.DEBUG)) Log.d(LOG_TAG, message())
 }
