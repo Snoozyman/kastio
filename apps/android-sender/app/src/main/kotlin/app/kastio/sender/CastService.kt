@@ -17,7 +17,6 @@ import android.hardware.display.DisplayManager
 import android.media.AudioManager
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
-import android.net.ConnectivityManager
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
@@ -29,7 +28,6 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import app.kastio.binding.KastioSource
 import app.kastio.binding.Pairing
-import java.net.Inet4Address
 import org.json.JSONObject
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -123,13 +121,17 @@ class CastService : Service(), KastioSource.Listener {
             this.source = source
 
             val port = source.stats().boundPort
-            val uri = Pairing.connectUri(advertise.host ?: wifiAddress() ?: "127.0.0.1", port, sessionId)
-            val launchParams = Pairing.launchParams(uri, token)
+            // The device dials the phone's address on its own subnet: on a
+            // hotspot the phone shares, that is not the active network's.
+            val launchParamsFor = { host: String? ->
+                val address = advertise.host ?: LocalNetworks.addressFor(this, host) ?: "127.0.0.1"
+                Pairing.launchParams(Pairing.connectUri(address, port, sessionId), token)
+            }
             if (BuildConfig.DEBUG) {
                 // Debug builds only: `kastio-test-sink --adb` reads this.
-                Log.i(TAG, "kastio-launch-params $launchParams")
+                Log.i(TAG, "kastio-launch-params ${launchParamsFor(null)}")
             }
-            scope.launch { launchReceiver(launchParams) }
+            scope.launch { launchReceiver(launchParamsFor) }
 
             if (BuildConfig.DEBUG) logStats()
             // The video encoder starts once select says what the TV accepted.
@@ -151,7 +153,7 @@ class CastService : Service(), KastioSource.Listener {
      * which then dials this phone. Without a saved device the receiver is
      * started by hand, as in development.
      */
-    private suspend fun launchReceiver(launchParams: String) {
+    private suspend fun launchReceiver(launchParamsFor: (host: String) -> String) {
         val saved = Devices.load(this) ?: return
         try {
             val found = Discovery.find(this, saved.id)
@@ -162,7 +164,7 @@ class CastService : Service(), KastioSource.Listener {
                 // Keep the user's name and the TV's key; refresh where it lives.
                 Devices.save(this, device)
             }
-            launched = Launcher.launch(this, device, launchParams) {
+            launched = Launcher.launch(this, device, launchParamsFor(device.host)) {
                 main.post {
                     Toast.makeText(this, getString(R.string.tv_prompt, device.name), Toast.LENGTH_LONG).show()
                 }
@@ -227,14 +229,6 @@ class CastService : Service(), KastioSource.Listener {
             ""
         }
         return "{\"video\":[$videoCaps],\"audio\":[$audioCaps]}"
-    }
-
-    private fun wifiAddress(): String? {
-        val cm = getSystemService(ConnectivityManager::class.java)
-        val links = cm.getLinkProperties(cm.activeNetwork) ?: return null
-        return links.linkAddresses.map { it.address }
-            .firstOrNull { it is Inet4Address && !it.isLoopbackAddress }
-            ?.hostAddress
     }
 
     private fun finishCast() {
