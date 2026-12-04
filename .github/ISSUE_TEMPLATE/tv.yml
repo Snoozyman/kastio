@@ -1,0 +1,65 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+name: TV compatibility report
+description: Tell us how Kastio runs on your TV, good or bad.
+labels: [tv-report, triage]
+body:
+  - type: markdown
+    attributes:
+      value: Reports from real TVs are the most useful thing you can send, especially for Samsung TVs and webOS versions we have not tested.
+  - type: input
+    id: model
+    attributes:
+      label: TV model
+      placeholder: LG OLED55C2 / Samsung QE55Q80B
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: webOS or Tizen version
+      description: Settings → Support → TV Information.
+      placeholder: webOS 22 (7.3.1)
+    validations:
+      required: true
+  - type: dropdown
+    id: setup
+    attributes:
+      label: How the receiver is installed
+      options:
+        - Homebrew Channel (rooted)
+        - LG Developer Mode
+        - Samsung Developer Mode
+        - Other
+    validations:
+      required: true
+  - type: dropdown
+    id: receiver
+    attributes:
+      label: Receiver
+      multiple: true
+      options:
+        - Native
+        - Web
+        - Samsung (.wgt)
+    validations:
+      required: true
+  - type: dropdown
+    id: result
+    attributes:
+      label: Result
+      options:
+        - Works well
+        - Works with problems
+        - Does not work
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Kastio version
+      placeholder: "0.1.1"
+  - type: textarea
+    id: notes
+    attributes:
+      label: Details
+      description: Which sender you used, latency, sound, picture problems, anything odd.

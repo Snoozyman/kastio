@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security problem
+    url: https://github.com/Snoozyman/kastio/security/advisories/new
+    about: Privately, not as a public issue.
+  - name: Installing the TV receiver
+    url: https://snoozyman.github.io/kastio/
+    about: Setup steps for every TV and sender.

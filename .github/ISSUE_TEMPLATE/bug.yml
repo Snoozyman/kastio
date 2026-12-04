@@ -1,0 +1,68 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+name: Bug report
+description: Something does not work as it should.
+labels: [bug, triage]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. Please search [existing issues](https://github.com/Snoozyman/kastio/issues?q=is%3Aissue) first.
+        For a security problem, do not open an issue: see [SECURITY.md](https://github.com/Snoozyman/kastio/blob/main/SECURITY.md).
+  - type: dropdown
+    id: part
+    attributes:
+      label: Which part
+      multiple: true
+      options:
+        - Android sender
+        - LG TV receiver (native)
+        - LG TV receiver (web)
+        - Samsung TV receiver
+        - Linux desktop
+        - macOS desktop
+        - Installing or updating
+        - Not sure
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Kastio version
+      description: In the app's settings or about box, or the release file name.
+      placeholder: "0.1.1"
+    validations:
+      required: true
+  - type: textarea
+    id: devices
+    attributes:
+      label: Devices
+      description: The ones involved. For a TV, the model and webOS or Tizen version (Settings → Support → TV Information). For Linux, the distribution and desktop.
+      placeholder: |
+        Phone: Pixel 8, Android 16
+        TV: LG OLED55C2, webOS 22 (rooted)
+        Desktop: Arch Linux, KDE Plasma 6 on Wayland
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Tap the Kastio tile
+        2. Choose the TV
+        3. …
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: |
+        Android: `adb logcat | grep -i kastio` while it happens. Linux: run `kastio` from a terminal and copy the output. macOS: run `/Applications/Kastio.app/Contents/MacOS/kastio` from Terminal.
+        Remove anything private (IP addresses are fine to keep).
+      render: text
