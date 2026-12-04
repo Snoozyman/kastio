@@ -127,7 +127,7 @@ impl ApplicationHandler<Status> for App {
         let window = match event_loop.create_window(attributes) {
             Ok(w) => Arc::new(w),
             Err(e) => {
-                eprintln!("kastio: no window: {e}");
+                log::error!("kastio: no window: {e}");
                 event_loop.exit();
                 return;
             }
@@ -135,7 +135,7 @@ impl ApplicationHandler<Status> for App {
         match pollster::block_on(Renderer::new(Arc::clone(&window))) {
             Ok(r) => self.renderer = Some(r),
             Err(e) => {
-                eprintln!("kastio: no GPU renderer: {e}");
+                log::error!("kastio: no GPU renderer: {e}");
                 event_loop.exit();
                 return;
             }
@@ -246,7 +246,7 @@ pub fn run() -> ExitCode {
     let event_loop = match EventLoop::<Status>::with_user_event().build() {
         Ok(l) => l,
         Err(e) => {
-            eprintln!("kastio play: no event loop: {e}");
+            log::error!("kastio play: no event loop: {e}");
             return ExitCode::FAILURE;
         }
     };
@@ -302,7 +302,7 @@ pub fn run() -> ExitCode {
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            eprintln!("kastio play: {e}");
+            log::error!("kastio play: {e}");
             ExitCode::FAILURE
         }
     }

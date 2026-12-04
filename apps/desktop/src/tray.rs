@@ -228,7 +228,7 @@ pub type Tray = TrayMenu;
 #[cfg(not(target_os = "macos"))]
 pub fn with_tray(status: &str, run: impl FnOnce(Option<&Tray>) -> ExitCode) -> ExitCode {
     let tray = TrayMenu::new(status)
-        .map_err(|e| eprintln!("kastio: no tray icon: {e}"))
+        .map_err(|e| log::warn!("kastio: no tray icon: {e}"))
         .ok();
     let code = run(tray.as_ref());
     // Dropping the tray stops KSNI's D-Bus thread, and zbus (in tokio mode)
@@ -316,7 +316,7 @@ mod macos {
             // The icon may only be made once the loop runs (tray-icon docs).
             if cause == StartCause::Init {
                 self.menu = TrayMenu::new(&self.status)
-                    .map_err(|e| eprintln!("kastio: no menu-bar icon: {e}"))
+                    .map_err(|e| log::warn!("kastio: no menu-bar icon: {e}"))
                     .ok();
             }
             if let Some(menu) = &self.menu {
@@ -360,7 +360,7 @@ mod macos {
         {
             Ok(event_loop) => event_loop,
             Err(e) => {
-                eprintln!("kastio: no menu-bar icon: {e}");
+                log::warn!("kastio: no menu-bar icon: {e}");
                 return run(None);
             }
         };
@@ -380,7 +380,7 @@ mod macos {
         let worker = match worker {
             Ok(worker) => worker,
             Err(e) => {
-                eprintln!("kastio: cannot start: {e}");
+                log::error!("kastio: cannot start: {e}");
                 return ExitCode::FAILURE;
             }
         };
@@ -390,7 +390,7 @@ mod macos {
             actions: actions_tx,
         };
         if let Err(e) = event_loop.run_app(&mut bar) {
-            eprintln!("kastio: menu bar stopped: {e}");
+            log::warn!("kastio: menu bar stopped: {e}");
         }
         worker.join().unwrap_or(ExitCode::FAILURE)
     }

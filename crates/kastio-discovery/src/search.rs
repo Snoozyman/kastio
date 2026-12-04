@@ -258,7 +258,7 @@ async fn describe(reply: Reply, host: IpAddr) -> Option<Device> {
     let body = match http_request(&reply.location, "GET", None).await {
         Ok(body) => body,
         Err(e) => {
-            eprintln!("discovery: no description from {host}: {e}");
+            log::warn!("discovery: no description from {host}: {e}");
             return None;
         }
     };

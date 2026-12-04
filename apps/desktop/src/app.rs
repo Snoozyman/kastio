@@ -111,7 +111,7 @@ fn open_settings() {
     });
     match spawned {
         Ok(child) => *open = Some(child),
-        Err(e) => eprintln!("kastio: cannot open settings: {e}"),
+        Err(e) => log::warn!("kastio: cannot open settings: {e}"),
     }
 }
 
@@ -167,7 +167,7 @@ fn open_page(url: &str) {
         .stdin(Stdio::null())
         .spawn()
     {
-        eprintln!("kastio: cannot open {url}: {e}");
+        log::warn!("kastio: cannot open {url}: {e}");
     }
 }
 
@@ -193,7 +193,7 @@ fn check_for_update(found: &tokio::sync::mpsc::UnboundedSender<update::Version>)
             Ok(latest) => {
                 let _ = found.send(latest);
             }
-            Err(e) => eprintln!("kastio: update check failed: {e}"),
+            Err(e) => log::warn!("kastio: update check failed: {e}"),
         }
     });
 }
@@ -245,7 +245,7 @@ async fn cast_screen(
         }
     };
     if !status.success() {
-        eprintln!("kastio: cast exited with {status}");
+        log::warn!("kastio: cast exited with {status}");
     }
     Ok(next)
 }
@@ -273,7 +273,7 @@ pub fn run(name: Option<String>) -> ExitCode {
         {
             Ok(rt) => Box::leak(Box::new(rt)),
             Err(e) => {
-                eprintln!("kastio: no runtime: {e}");
+                log::error!("kastio: no runtime: {e}");
                 return ExitCode::FAILURE;
             }
         };
@@ -307,11 +307,11 @@ fn run_discoverable(
             let announcer = match Announcer::bind(identity.clone(), SSDP_PORT).await {
                 Ok(a) => a,
                 Err(e) => {
-                    eprintln!("kastio: cannot announce: {e}");
+                    log::error!("kastio: cannot announce: {e}");
                     return ExitCode::FAILURE;
                 }
             };
-            eprintln!("kastio: discoverable as \"{name}\"; cast from the phone");
+            log::info!("kastio: discoverable as \"{name}\"; cast from the phone");
             if let Some(t) = tray {
                 t.set_status(&format!("Discoverable as {name}"));
                 t.set_casting(false);
@@ -327,7 +327,7 @@ fn run_discoverable(
                             match search::scan(SEARCH_FOR).await {
                                 // The app is gone if nobody receives.
                                 Ok(devices) => { let _ = tx.send(devices); }
-                                Err(e) => eprintln!("kastio: cannot search for TVs: {e}"),
+                                Err(e) => log::warn!("kastio: cannot search for TVs: {e}"),
                             }
                         });
                     }
@@ -341,7 +341,7 @@ fn run_discoverable(
                         remember(|s| s.latest_release = Some(latest.to_string()));
                         let update = offer(Some(&latest.to_string()));
                         if let Some((version, page)) = &update {
-                            eprintln!("kastio: version {version} is available: {page}");
+                            log::info!("kastio: version {version} is available: {page}");
                         }
                         if let Some(t) = tray {
                             t.set_update(update);
@@ -359,7 +359,7 @@ fn run_discoverable(
             let result = match start {
                 Start::Phone(Ok(launch)) => play(&launch, tray, &mut poll).await,
                 Start::Phone(Err(e)) => {
-                    eprintln!("kastio: launch failed: {e}");
+                    log::warn!("kastio: launch failed: {e}");
                     continue;
                 }
                 Start::Screen(id) => cast_screen(&id, tray, &mut poll).await,
@@ -367,7 +367,7 @@ fn run_discoverable(
             match result {
                 Ok(Next::Wait) => {}
                 Ok(Next::Quit) => return ExitCode::SUCCESS,
-                Err(e) => eprintln!("kastio: player failed: {e}"),
+                Err(e) => log::warn!("kastio: player failed: {e}"),
             }
         }
     })
@@ -403,13 +403,13 @@ async fn play(
             line = lines.next_line() => match line {
                 Ok(Some(line)) => match ipc::decode(&line) {
                     Some(PlayerEvent::Casting) => {
-                        eprintln!("kastio: casting");
+                        log::info!("kastio: casting");
                         if let Some(t) = tray {
                             t.set_status("Casting");
                             t.set_casting(true);
                         }
                     }
-                    Some(PlayerEvent::Ended { reason }) => eprintln!("kastio: cast ended: {reason}"),
+                    Some(PlayerEvent::Ended { reason }) => log::info!("kastio: cast ended: {reason}"),
                     Some(PlayerEvent::Health(h)) => {
                         if let Some(t) = tray {
                             let level = match h.level {
@@ -445,7 +445,7 @@ async fn play(
     }
     let status = child.wait().await.map_err(|e| e.to_string())?;
     if !status.success() {
-        eprintln!("kastio: player exited with {status}");
+        log::warn!("kastio: player exited with {status}");
     }
     Ok(next)
 }

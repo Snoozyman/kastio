@@ -141,7 +141,7 @@ impl Saved {
     pub fn store(&self) {
         let Some(path) = path() else { return };
         if let Err(e) = write(&path, self) {
-            eprintln!("cast: cannot save {}: {e}", path.display());
+            log::warn!("cast: cannot save {}: {e}", path.display());
         }
     }
 }

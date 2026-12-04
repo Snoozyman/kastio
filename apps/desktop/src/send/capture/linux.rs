@@ -371,7 +371,7 @@ fn run_loop(
             // Nobody listens once the cast has its size; that is fine.
             let _ = size_tx.send(state.size);
             state.format = pixel_format(info.format());
-            eprintln!(
+            log::info!(
                 "capture: screen is {}x{} {:?}",
                 state.size.0,
                 state.size.1,
@@ -469,15 +469,15 @@ fn run_loop(
         Sound::Output => {
             match DefaultSink::claim(&mainloop, &sound_core, OUTPUT_NODE, move_playing) {
                 Ok(Some(default)) => {
-                    eprintln!("sound: \"{description}\" is the default output during the cast");
+                    log::info!("sound: \"{description}\" is the default output during the cast");
                     Some(default)
                 }
                 Ok(None) => {
-                    eprintln!("sound: no session manager; pick \"{description}\" as the output");
+                    log::warn!("sound: no session manager; pick \"{description}\" as the output");
                     None
                 }
                 Err(e) => {
-                    eprintln!("sound: could not make \"{description}\" the default output: {e}");
+                    log::warn!("sound: could not make \"{description}\" the default output: {e}");
                     None
                 }
             }

@@ -278,8 +278,8 @@ impl DefaultSink {
         roundtrip(mainloop, core)?;
         match (move_playing, moved.len()) {
             (_, 0) => {}
-            (true, n) => eprintln!("sound: moved {n} playing app(s) to the cast"),
-            (false, n) => eprintln!("sound: kept {n} playing app(s) on their output"),
+            (true, n) => log::info!("sound: moved {n} playing app(s) to the cast"),
+            (false, n) => log::info!("sound: kept {n} playing app(s) on their output"),
         }
         Ok(Some(Self {
             metadata,
@@ -310,7 +310,7 @@ impl DefaultSink {
         }
         // Best effort: without the roundtrip the change may never leave.
         if let Err(e) = roundtrip(mainloop, core) {
-            eprintln!("sound: could not restore the default output: {e}");
+            log::warn!("sound: could not restore the default output: {e}");
             return;
         }
         let Some(output) = self.output.get() else {
@@ -322,7 +322,7 @@ impl DefaultSink {
             run_for(mainloop, LEAVE_POLL);
         }
         if feeding() {
-            eprintln!("sound: some apps still play to the cast's output as it closes");
+            log::warn!("sound: some apps still play to the cast's output as it closes");
         }
     }
 }

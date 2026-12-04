@@ -394,7 +394,7 @@ impl ApplicationHandler for App {
         let window = match event_loop.create_window(attributes) {
             Ok(w) => Arc::new(w),
             Err(e) => {
-                eprintln!("kastio settings: no window: {e}");
+                log::error!("kastio settings: no window: {e}");
                 self.failed = true;
                 event_loop.exit();
                 return;
@@ -403,7 +403,7 @@ impl ApplicationHandler for App {
         match pollster::block_on(Shown::new(Arc::clone(&window), font)) {
             Ok(shown) => self.shown = Some(shown),
             Err(e) => {
-                eprintln!("kastio settings: no GPU renderer: {e}");
+                log::error!("kastio settings: no GPU renderer: {e}");
                 self.failed = true;
                 event_loop.exit();
                 return;
@@ -433,7 +433,7 @@ impl ApplicationHandler for App {
 /// `kastio settings`.
 pub fn run() -> ExitCode {
     let Some(font) = system_font() else {
-        eprintln!("kastio settings: no system font found (fc-match sans-serif)");
+        log::error!("kastio settings: no system font found (fc-match sans-serif)");
         return ExitCode::FAILURE;
     };
     let can_extend = match tokio::runtime::Builder::new_current_thread()
@@ -446,7 +446,7 @@ pub fn run() -> ExitCode {
     let event_loop = match EventLoop::new() {
         Ok(l) => l,
         Err(e) => {
-            eprintln!("kastio settings: no event loop: {e}");
+            log::error!("kastio settings: no event loop: {e}");
             return ExitCode::FAILURE;
         }
     };
@@ -458,7 +458,7 @@ pub fn run() -> ExitCode {
         failed: false,
     };
     if let Err(e) = event_loop.run_app(&mut app) {
-        eprintln!("kastio settings: {e}");
+        log::error!("kastio settings: {e}");
         return ExitCode::FAILURE;
     }
     if app.failed {

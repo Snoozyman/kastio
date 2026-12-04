@@ -255,7 +255,7 @@ async fn cast(
                                 audio_track = Some(a.id);
                                 // Without sound the pictures run on arrival.
                                 output = AudioOutput::open(Arc::clone(&shared.clock))
-                                    .map_err(|e| eprintln!("receiver: no sound: {e}"))
+                                    .map_err(|e| log::warn!("receiver: no sound: {e}"))
                                     .ok();
                             }
                         }
@@ -266,7 +266,7 @@ async fn cast(
                 Some(Event::Frame { header, payload, render_at }) if Some(header.track) == audio_track => {
                     if header.flags.contains(Flags::CONFIG) {
                         audio_decoder = AudioDecoder::new(&payload)
-                            .map_err(|e| eprintln!("receiver: audio config: {e}"))
+                            .map_err(|e| log::warn!("receiver: audio config: {e}"))
                             .ok();
                     } else if let (Some(decoder), Some(out)) = (audio_decoder.as_mut(), output.as_ref()) {
                         meter.media(payload.len(), render_at, delay);
