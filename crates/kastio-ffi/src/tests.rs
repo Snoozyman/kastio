@@ -5,6 +5,7 @@
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::mem::size_of;
 use std::ptr::{null, null_mut};
+use std::sync::atomic::{AtomicPtr, Ordering};
 use std::sync::{Condvar, Mutex};
 use std::time::Duration;
 
@@ -22,12 +23,16 @@ struct Log {
     selects: Vec<String>,
     errors: Vec<i32>,
     keyframes: Vec<u8>,
+    ready_statuses: Vec<kastio_status>,
 }
 
 #[derive(Default)]
 struct Recorder {
     log: Mutex<Log>,
     changed: Condvar,
+    /// When set, `on_select` calls `kastio_sink_ready` on this session from
+    /// inside the callback, as the iPad app does.
+    ready_from_callback: AtomicPtr<kastio_session>,
 }
 
 impl Recorder {
@@ -69,7 +74,14 @@ unsafe extern "C" fn on_select(user: *mut c_void, json: *const c_char) {
     let text = unsafe { CStr::from_ptr(json) }
         .to_string_lossy()
         .into_owned();
-    recorder(user).update(|l| l.selects.push(text));
+    let rec = recorder(user);
+    let session = rec.ready_from_callback.load(Ordering::Acquire);
+    if !session.is_null() {
+        // SAFETY: the test keeps the session alive until it frees it.
+        let status = unsafe { kastio_sink_ready(session, 1) };
+        rec.update(|l| l.ready_statuses.push(status));
+    }
+    rec.update(|l| l.selects.push(text));
 }
 
 unsafe extern "C" fn on_error(user: *mut c_void, code: i32, _message: *const c_char) {
@@ -458,4 +470,45 @@ fn listening_sink_should_get_select_from_dialing_source() {
     // SAFETY: sink is a live session.
     unsafe { kastio_free(sink) };
     assert!(!rec.log.lock().unwrap().selects.is_empty());
+}
+
+#[test]
+fn sink_ready_from_inside_on_select_should_reach_streaming() {
+    let rec = Recorder::default();
+    let snk = strings(1);
+    let mut sink = null_mut();
+    // SAFETY: all pointers are valid for the call.
+    let status =
+        unsafe { kastio_sink_listen(&config(&snk), &callbacks(&rec), true, &raw mut sink) };
+    assert_eq!(status, KASTIO_OK, "{}", last_error());
+    rec.ready_from_callback.store(sink, Ordering::Release);
+    let port = stats(sink).bound_port;
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let uri = format!("cast://127.0.0.1:{port}?b=ws&s={SESSION_ID}");
+    let _source = rt
+        .block_on(kastio_transport::connect(&uri, rust_source_config()))
+        .unwrap();
+    // The source runs on `rt`; drive it until the sink streams.
+    rt.block_on(async {
+        for _ in 0..500 {
+            if rec
+                .log
+                .lock()
+                .unwrap()
+                .states
+                .contains(&KASTIO_STATE_STREAMING)
+            {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    });
+    rec.wait_for("streaming", |l| l.states.contains(&KASTIO_STATE_STREAMING));
+    let statuses = rec.log.lock().unwrap().ready_statuses.clone();
+    // SAFETY: sink is a live session.
+    unsafe { kastio_free(sink) };
+    assert_eq!(statuses, vec![KASTIO_OK]);
 }

@@ -153,7 +153,8 @@ pub struct kastio_stats {
     pub frames_dropped: u64,
     /// Media messages received (sink).
     pub frames_received: u64,
-    /// Source: the port the listener is bound to.
+    /// The port the listener is bound to (`kastio_source_listen`,
+    /// `kastio_sink_listen`).
     pub bound_port: u16,
 }
 

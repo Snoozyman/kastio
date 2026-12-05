@@ -292,7 +292,8 @@ typedef struct {
    */
   uint64_t frames_received;
   /**
-   * Source: the port the listener is bound to.
+   * The port the listener is bound to (`kastio_source_listen`,
+   * `kastio_sink_listen`).
    */
   uint16_t bound_port;
 } kastio_stats;
