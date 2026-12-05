@@ -16,7 +16,7 @@ pub mod negotiate;
 pub mod session;
 pub mod wire;
 
-pub use auth::{AuthError, Nonce, SessionId, Token, Transcript};
+pub use auth::{AuthError, Nonce, SessionId, Token, Transcript, usb_session, usb_token};
 pub use control::{Control, ControlError};
 pub use session::{CloseReason, Config, Event, Session, State};
 pub use wire::{Flags, HEADER_LEN, Header, MAX_MESSAGE_LEN, MessageType, WireError};

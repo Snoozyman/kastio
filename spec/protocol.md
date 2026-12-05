@@ -323,6 +323,15 @@ session id            32 ASCII bytes (the hex string)
 - The result is 32 bytes, sent as standard base64 with padding. Verification uses a constant-time comparison.
 - Launch parameters are a JSON object: `{"uri": "cast://192.168.0.20:47001?b=ws&s=<session id>", "token": "<token>"}`.
 
+**USB profile**
+
+A sink reached over a USB cable through a port forward that requires device pairing (Apple's usbmuxd, where `idevicepair` has paired the computer and the device) has no launch API or screen code to carry a token. On such a link the pairing is the trust, and both sides use fixed values:
+
+- The sink listens on the loopback interface only, so only the port forward can reach it; the source dials it. Listening on any other interface with these values is not allowed.
+- The pairing token is SHA-256 of the 17 ASCII bytes `cast-usb-v1 token`: `132a291b681ecceeffa7efffc250b2263e7ebbc273a860f33a643c0018ea9e98` in hex.
+- The session id is the first 16 bytes of SHA-256 of the 19 ASCII bytes `cast-usb-v1 session`, as hex: `2f354077a3405dda5ee6c33579ae5417`.
+- `hello` and `auth` are unchanged. With public values the `mac` proves nothing; it only keeps one code path.
+
 **Encryption by binding**
 
 - **WebTransport / QUIC** is always encrypted. A source with a self-signed certificate publishes its hash in the connect URI.
@@ -411,6 +420,7 @@ Nothing below is part of the protocol; it shows how each platform maps onto it.
 | Browser on a laptop | Sink, dialer | Browser WebSocket or WebTransport | WebCodecs decoder drawing to a canvas |
 | Android TV or Fire TV | Sink, either | WebSocket or raw TCP | MediaCodec decoder to a Surface |
 | iOS, tvOS, macOS | Either | WebSocket or raw TCP | VideoToolbox, after converting Annex B to length-prefixed NAL units |
+| iPad over USB | Sink, listener on loopback, with the USB profile | WebSocket through usbmuxd (`iproxy`) | VideoToolbox, as above |
 | Desktop or embedded Linux | Either | Any | FFmpeg or GStreamer |
 
 On Android, the phone launches the webOS receiver through LG's SSAP launch call and passes the connect URI and pairing token as launch parameters.

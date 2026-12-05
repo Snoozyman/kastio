@@ -7,7 +7,7 @@ use core::fmt;
 use base64::Engine;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use hmac::{Hmac, KeyInit, Mac};
-use sha2::Sha256;
+use sha2::{Digest, Sha256};
 
 use crate::Role;
 
@@ -240,6 +240,22 @@ fn decode_exact<const N: usize>(engine: &impl Engine, text: &str) -> Option<[u8;
     engine.decode(text).ok()?.try_into().ok()
 }
 
+/// The fixed pairing token of the USB profile (spec: "USB profile"): SHA-256
+/// of `cast-usb-v1 token`. Public, so only a loopback listener behind a
+/// pairing-gated port forward may use it.
+#[must_use]
+pub fn usb_token() -> Token {
+    Token::from_bytes(Sha256::digest(b"cast-usb-v1 token").into())
+}
+
+/// The fixed session id of the USB profile (spec: "USB profile"): the first
+/// 16 bytes of SHA-256 of `cast-usb-v1 session`.
+#[must_use]
+pub fn usb_session() -> SessionId {
+    let digest: [u8; 32] = Sha256::digest(b"cast-usb-v1 session").into();
+    SessionId::from_bytes(core::array::from_fn(|i| digest[i]))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -368,5 +384,28 @@ mod tests {
     #[test]
     fn mac_from_base64_should_reject_wrong_length() {
         assert_eq!(mac_from_base64("AAAA"), Err(AuthError::BadMac));
+    }
+}
+
+#[cfg(test)]
+mod usb_tests {
+    use super::*;
+
+    #[test]
+    fn usb_token_should_match_spec_hex() {
+        let spec: [u8; 32] = [
+            0x13, 0x2a, 0x29, 0x1b, 0x68, 0x1e, 0xcc, 0xee, 0xff, 0xa7, 0xef, 0xff, 0xc2, 0x50,
+            0xb2, 0x26, 0x3e, 0x7e, 0xbb, 0xc2, 0x73, 0xa8, 0x60, 0xf3, 0x3a, 0x64, 0x3c, 0x00,
+            0x18, 0xea, 0x9e, 0x98,
+        ];
+        assert_eq!(
+            usb_token().to_base64url(),
+            Token::from_bytes(spec).to_base64url()
+        );
+    }
+
+    #[test]
+    fn usb_session_should_match_spec_hex() {
+        assert_eq!(usb_session().as_str(), "2f354077a3405dda5ee6c33579ae5417");
     }
 }
