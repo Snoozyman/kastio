@@ -23,6 +23,6 @@ This builds `kastio-ffi` as a static library for `aarch64-apple-ios` and then th
 3. First launch only: trust the developer under **Settings → General → Profiles & Device Management**.
 4. The iPad shows `ABI version: 0` and `listen 127.0.0.1:47001: ok`.
 5. On the computer: `iproxy 47001:47001` (older libusbmuxd: `iproxy 47001 47001`), and in a second terminal `cargo run -p kastio-test-source -- --dial-usb 47001`.
-6. Expected: the terminal prints `streaming`; the iPad shows `state: streaming`, a `select` for 160x90 H.264, and video and audio frame counts that keep rising. Stopping the test source returns the iPad to listening.
+6. Expected: the terminal prints `streaming`; the iPad shows `state: streaming`, a `select` with an H.264 track at 1920x1080, 30 fps and an AAC track, `ready status: 0`, and video and audio frame counts that keep rising. Stopping the test source returns the iPad to listening.
 
 If the app closes at once, collect the crash log with `idevicecrashreport -e -k .` and look for `KastioReceiver-*.ips`.

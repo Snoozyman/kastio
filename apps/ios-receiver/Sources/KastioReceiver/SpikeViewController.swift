@@ -16,6 +16,7 @@ final class SpikeViewController: UIViewController, ReceiverDelegate {
     private var audio = (frames: 0, bytes: 0)
     private var lastError = ""
     private var listenError: String?
+    private var readyStatus = "-"
 
     // Capabilities of the spike: what the A7 decodes for sure.
     private static let capabilities = """
@@ -62,6 +63,7 @@ final class SpikeViewController: UIViewController, ReceiverDelegate {
         listen 127.0.0.1:\(UsbProfile.port): \(listenError ?? "ok")
         state: \(stateText)
         select: \(select.isEmpty ? "-" : select)
+        ready status: \(readyStatus) (0 is ok)
         video: \(video.frames) frames, \(video.keys) key, \(video.configs) config, \(video.bytes) B
         audio: \(audio.frames) frames, \(audio.bytes) B
         last error: \(lastError.isEmpty ? "-" : lastError)
@@ -85,10 +87,11 @@ final class SpikeViewController: UIViewController, ReceiverDelegate {
             .flatMap { $0 as? [String: Any] }
             .flatMap { $0["selectId"] as? NSNumber }?
             .uint64Value
-        if let id = id {
-            receiver.ready(selectId: id)
+        let status = id.map { "\(receiver.ready(selectId: $0).rawValue)" } ?? "no selectId"
+        DispatchQueue.main.async {
+            self.select = json
+            self.readyStatus = status
         }
-        DispatchQueue.main.async { self.select = json }
     }
 
     func receiver(_ receiver: Receiver, didReceive type: UInt8, flags: UInt8, bytes: Int) {

@@ -80,9 +80,10 @@ final class Receiver {
         return nil
     }
 
-    func ready(selectId: UInt64) {
-        guard let session = session else { return }
-        _ = kastio_sink_ready(session, selectId)
+    /// Returns the status of `kastio_sink_ready`.
+    func ready(selectId: UInt64) -> kastio_status {
+        guard let session = session else { return KASTIO_ERR_STATE }
+        return kastio_sink_ready(session, selectId)
     }
 
     func stop() {
