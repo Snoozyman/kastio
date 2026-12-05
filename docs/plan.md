@@ -143,6 +143,7 @@ The desktop app, `apps/desktop`, gains Windows as its third OS: the phone casts 
   - **W1, port and receiver.** Gate: clippy and the workspace tests pass on the Windows CI runner ("Windows check" in `ci.yml`). On the user's PC, the phone casts to `kastio.exe` with no manual steps, picture and sound play in a window, latency stays at or under 150 ms for 10 minutes, and closing the window ends the cast on the phone.
   - **W2, sender.** Gate: on the user's PC, pick the TV from the tray, and the screen and system sound play on the LG TV through the native receiver; latency holds flat for 10 minutes, and ending the cast returns the TV to the app it showed before.
   - **W3, packaging and release.** Gate: the release workflow, run by hand, produces the zip, and it runs on the user's PC after unzipping, with nothing else installed.
+- **W1 result (2026-12-06):** passed, under Wine on Linux rather than on a Windows PC (the user's call). Clippy and the workspace tests pass on the Windows runner; the CI test build, run in Wine, is found by the phone, launched with no manual steps, and plays at about 132 ms. Under Wine the d3d11va surface cannot be created (`80070057`) and FFmpeg falls back to software decoding, as designed. Not yet seen on real Windows: d3d11va decoding on a GPU, sharing port 1900 with Windows' SSDP Discovery service, the firewall prompt and SmartScreen.
 
 ### Android app
 
