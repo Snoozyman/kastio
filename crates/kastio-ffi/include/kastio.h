@@ -360,6 +360,21 @@ kastio_status kastio_sink_listen(const kastio_config *cfg,
 kastio_status kastio_sink_ready(kastio_session *s, uint64_t select_id);
 
 /**
+ * Sink: the numbers the next `stats` message carries to the source (spec:
+ * "stats"): media buffered ahead of playout, time to decode one frame, and
+ * the measured end-to-end latency, all in milliseconds. Call it about once
+ * a second.
+ *
+ * # Safety
+ *
+ * `s` must be null or a live session from this library.
+ */
+kastio_status kastio_sink_report(kastio_session *s,
+                                 uint32_t buffer_ms,
+                                 uint32_t decode_ms,
+                                 uint32_t latency_ms);
+
+/**
  * Source: renegotiates during the session with new capabilities (same
  * JSON as `kastio_config.capabilities_json`), for example a new screen shape
  * after rotation. A new `select` reaches the sink and `on_select` fires on

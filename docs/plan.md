@@ -281,6 +281,7 @@ uint32_t      kastio_abi_version(void);
 kastio_status kastio_source_listen(const kastio_config *cfg, const kastio_callbacks *cb, kastio_session **out);
 kastio_status kastio_sink_connect(const char *uri, const kastio_config *cfg, const kastio_callbacks *cb, kastio_session **out);
 kastio_status kastio_sink_listen(const kastio_config *cfg, const kastio_callbacks *cb, bool loopback_only, kastio_session **out);
+kastio_status kastio_sink_report(kastio_session *s, uint32_t buffer_ms, uint32_t decode_ms, uint32_t latency_ms);
 kastio_status kastio_send_frame(kastio_session *s, const kastio_frame *frame);
 kastio_status kastio_get_stats(kastio_session *s, kastio_stats *out);
 kastio_status kastio_close(kastio_session *s);

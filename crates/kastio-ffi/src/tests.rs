@@ -512,3 +512,28 @@ fn sink_ready_from_inside_on_select_should_reach_streaming() {
     unsafe { kastio_free(sink) };
     assert_eq!(statuses, vec![KASTIO_OK]);
 }
+
+#[test]
+fn sink_report_should_reach_source_stats() {
+    let (a, b) = (Recorder::default(), Recorder::default());
+    let pair = streaming(&a, &b);
+    // SAFETY: sink is a live session.
+    let status = unsafe { kastio_sink_report(pair.sink, 45, 3, 123) };
+    assert_eq!(status, KASTIO_OK);
+    let mut latency = 0;
+    for _ in 0..500 {
+        latency = stats(pair.source).latency_ms;
+        if latency == 123 {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(latency, 123);
+}
+
+#[test]
+fn sink_report_on_null_session_should_be_invalid_arg() {
+    // SAFETY: null is allowed and refused.
+    let status = unsafe { kastio_sink_report(null_mut(), 0, 0, 0) };
+    assert_eq!(status, KASTIO_ERR_INVALID_ARG);
+}

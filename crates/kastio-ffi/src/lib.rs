@@ -362,6 +362,39 @@ pub unsafe extern "C" fn kastio_sink_ready(
     })
 }
 
+/// Sink: the numbers the next `stats` message carries to the source (spec:
+/// "stats"): media buffered ahead of playout, time to decode one frame, and
+/// the measured end-to-end latency, all in milliseconds. Call it about once
+/// a second.
+///
+/// # Safety
+///
+/// `s` must be null or a live session from this library.
+// SAFETY: unique kastio_ prefix, see kastio_abi_version.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn kastio_sink_report(
+    s: *mut kastio_session,
+    buffer_ms: u32,
+    decode_ms: u32,
+    latency_ms: u32,
+) -> kastio_status {
+    guard(|| {
+        // SAFETY: the caller guarantees s is null or a live session.
+        let Some(session) = (unsafe { s.as_ref() }) else {
+            return fail(KASTIO_ERR_INVALID_ARG, "session is null");
+        };
+        let report = kastio_proto::session::ReceiverReport {
+            buffer_ms: u64::from(buffer_ms),
+            decode_ms: u64::from(decode_ms),
+            latency_ms: u64::from(latency_ms),
+        };
+        match session.handle.set_receiver_report(report) {
+            Ok(()) => KASTIO_OK,
+            Err(e) => fail(KASTIO_ERR_STATE, &e.to_string()),
+        }
+    })
+}
+
 /// Source: renegotiates during the session with new capabilities (same
 /// JSON as `kastio_config.capabilities_json`), for example a new screen shape
 /// after rotation. A new `select` reaches the sink and `on_select` fires on
