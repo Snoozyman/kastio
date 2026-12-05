@@ -14,6 +14,11 @@
 //! The app and the player are separate processes: the player owns a winit
 //! window and the main thread, which the app's own UI toolkit also needs
 //! (macOS requires it), and a crash while decoding cannot take the app down.
+//!
+//! On Windows it is a GUI program, so starting it opens no console window;
+//! its log goes to a file instead (see `logging`).
+
+#![cfg_attr(windows, windows_subsystem = "windows")]
 
 mod app;
 mod audio;
