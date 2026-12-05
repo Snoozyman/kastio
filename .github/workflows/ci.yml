@@ -62,6 +62,42 @@ jobs:
           cargo xtask check
       - run: sudo apt-get install -y valgrind && cargo xtask valgrind
 
+  windows:
+    name: Windows check
+    runs-on: windows-2025
+    env:
+      # BtbN's shared FFmpeg (GPL, as the desktop app is GPL). BtbN prunes
+      # dated builds after a few weeks; when the URL fails, pick the newest
+      # n9.1 win64-gpl-shared build and update both lines.
+      FFMPEG_URL: https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2026-12-05-12-43/ffmpeg-n9.1-10-g918444b930-win64-gpl-shared-9.1.zip
+      FFMPEG_SHA256: 83ec4c92ed53b5d9557078e0345089c48897469a9136a858031f1a65c6156d56
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install stable --profile minimal -c clippy
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/cache@v4
+        id: ffmpeg
+        with:
+          path: ${{ runner.temp }}/ffmpeg
+          key: ffmpeg-windows-${{ env.FFMPEG_SHA256 }}
+      - name: FFmpeg
+        if: steps.ffmpeg.outputs.cache-hit != 'true'
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/ffmpeg.zip" "$FFMPEG_URL"
+          echo "$FFMPEG_SHA256  $RUNNER_TEMP/ffmpeg.zip" | sha256sum -c -
+          unzip -q "$RUNNER_TEMP/ffmpeg.zip" -d "$RUNNER_TEMP/unpacked"
+          mv "$RUNNER_TEMP"/unpacked/ffmpeg-* "$RUNNER_TEMP/ffmpeg"
+      # ffmpeg-sys-next finds the headers and import libraries through
+      # FFMPEG_DIR; the tests need the DLLs on PATH.
+      - run: |
+          echo "FFMPEG_DIR=$RUNNER_TEMP\\ffmpeg" >> "$GITHUB_ENV"
+          echo "$RUNNER_TEMP\\ffmpeg\\bin" >> "$GITHUB_PATH"
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - run: cargo test --workspace --locked
+
   android:
     name: Android libraries
     runs-on: ubuntu-latest
