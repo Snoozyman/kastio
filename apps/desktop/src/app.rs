@@ -60,7 +60,8 @@ enum Start {
 const SEARCH_EVERY: Duration = Duration::from_secs(30);
 const SEARCH_FOR: Duration = Duration::from_secs(3);
 
-/// What the tray offers: LG TVs first, then other Kastio sinks, never this app itself.
+/// What the tray offers: LG TVs first, then other Kastio sinks and USB
+/// iPads, never this app itself.
 fn targets(devices: &[Device], own_id: &str) -> Vec<Target> {
     let mut targets: Vec<_> = devices
         .iter()
@@ -69,6 +70,7 @@ fn targets(devices: &[Device], own_id: &str) -> Vec<Target> {
             let label = match d.kind {
                 DeviceKind::LgTv => d.name.clone(),
                 DeviceKind::KastioSink => format!("{} (Kastio)", d.name),
+                DeviceKind::UsbIpad => format!("{} (iPad)", d.name),
             };
             (
                 d.kind != DeviceKind::LgTv,
@@ -324,9 +326,14 @@ fn run_discoverable(
                     _ = search.tick(), if tray.is_some() => {
                         let tx = found_tx.clone();
                         tokio::spawn(async move {
-                            match search::scan(SEARCH_FOR).await {
+                            let ipads = tokio::task::spawn_blocking(crate::send::usb::ipads);
+                            let (found, ipads) = tokio::join!(search::scan(SEARCH_FOR), ipads);
+                            match found {
                                 // The app is gone if nobody receives.
-                                Ok(devices) => { let _ = tx.send(devices); }
+                                Ok(mut devices) => {
+                                    devices.extend(ipads.unwrap_or_default());
+                                    let _ = tx.send(devices);
+                                }
                                 Err(e) => log::warn!("kastio: cannot search for TVs: {e}"),
                             }
                         });

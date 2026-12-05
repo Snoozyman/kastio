@@ -26,6 +26,7 @@ mod encode;
 mod hwenc;
 pub mod quality;
 pub mod saved;
+pub mod usb;
 
 pub use capture::{Screen, Sound, can_extend};
 
@@ -40,6 +41,7 @@ use kastio_proto::control::{AudioCapability, Track, VideoCapability};
 use kastio_proto::negotiate::Capabilities;
 use kastio_proto::session::FEATURE_STATS;
 use kastio_proto::{Config, Event, Flags, Role, State};
+use kastio_proto::{usb_session, usb_token};
 use kastio_transport::{Handle, now, random_nonce, random_session_id, random_token, uri};
 
 use capture::{AudioChunk, ScreenFrame, SoundSetup};
@@ -58,6 +60,9 @@ const AUDIO_BITRATE: u32 = 128_000;
 /// How long the cast waits for PipeWire to report the screen's real size.
 const SIZE_WAIT: Duration = Duration::from_secs(2);
 const TARGET_DELAY_MS: u64 = 40;
+/// The display added for an iPad: 4:3 like its screen, and the size it is
+/// sent at, as the iPad decodes up to 1920x1080 for now.
+const IPAD_DISPLAY: (u32, u32) = (1440, 1080);
 /// A still screen sends no frames; the last one is sent again this often.
 const REPEAT: Duration = Duration::from_millis(500);
 /// How long `bye` gets to leave before the process exits.
@@ -271,7 +276,30 @@ async fn launch(
             tv.close().await;
             Ok(Launched { previous })
         }
+        DeviceKind::UsbIpad => Err("an iPad is dialled, not launched".into()),
     }
+}
+
+/// Dials the receiver app on a USB iPad through a forwarded local port; the
+/// iPad listens, as usbmuxd lets only the computer connect.
+async fn dial_ipad(
+    device: &Device,
+    config: Config,
+) -> Result<(Handle, kastio_transport::Events, usb::Forward)> {
+    let udid = usb::udid(device).ok_or("not a USB iPad")?.to_owned();
+    let forward = tokio::task::spawn_blocking(move || usb::forward(&udid, usb::DEVICE_PORT))
+        .await
+        .map_err(|e| e.to_string())??;
+    let target = uri::build("127.0.0.1", forward.port, &config.session);
+    let (source, events) = kastio_transport::connect(&target, config)
+        .await
+        .map_err(|e| {
+            format!(
+                "cannot reach Kastio on {}; is the app open? ({e})",
+                device.name
+            )
+        })?;
+    Ok((source, events, forward))
 }
 
 /// Switches the TV back to what it showed before. Best effort.
@@ -318,14 +346,15 @@ fn choose_screen(asked: Option<Screen>, saved: Screen, can_extend: bool) -> Scre
 
 async fn cast(args: Args) -> Result {
     let mut saved = Saved::load();
-    let devices = search::scan(SCAN)
-        .await
-        .map_err(|e| format!("search failed: {e}"))?;
+    let (found, ipads) = tokio::join!(search::scan(SCAN), tokio::task::spawn_blocking(usb::ipads));
+    let mut devices = found.map_err(|e| format!("search failed: {e}"))?;
+    devices.extend(ipads.unwrap_or_default());
     if args.list {
         for d in &devices {
             let kind = match d.kind {
                 DeviceKind::LgTv => "LG TV",
                 DeviceKind::KastioSink => "Kastio",
+                DeviceKind::UsbIpad => "iPad (USB)",
             };
             println!("{}\t{kind}\t{}\t{}", d.name, d.host, d.id);
         }
@@ -338,7 +367,19 @@ async fn cast(args: Args) -> Result {
         sound: args.sound.unwrap_or_else(|| saved.sound()),
         move_playing: args.move_playing.unwrap_or_else(|| saved.move_playing()),
     };
-    let screen = choose_screen(args.screen, saved.screen(), capture::can_extend().await);
+    let ipad = device.kind == DeviceKind::UsbIpad;
+    let can_extend = capture::can_extend().await;
+    let screen = if ipad {
+        // An iPad is a second screen: extend unless told otherwise, or the
+        // desktop cannot.
+        args.screen.unwrap_or(if can_extend {
+            Screen::Extend
+        } else {
+            Screen::Mirror
+        })
+    } else {
+        choose_screen(args.screen, saved.screen(), can_extend)
+    };
     let resolution = args.resolution.unwrap_or_else(|| saved.resolution());
     let fps = args.fps.unwrap_or_else(|| saved.fps());
     // Capture that can scale (macOS) delivers no more than the chosen frame.
@@ -349,7 +390,7 @@ async fn cast(args: Args) -> Result {
         &device.name,
         resolution.frame(),
         fps,
-        None,
+        ipad.then_some(IPAD_DISPLAY),
     )
     .await
     .map_err(|e| e.to_string())?;
@@ -364,7 +405,7 @@ async fn cast(args: Args) -> Result {
     let screen = capture.screen_size(SIZE_WAIT);
     let frame = match device.kind {
         DeviceKind::LgTv => tv_frame(resolution, screen),
-        DeviceKind::KastioSink => sink_frame(resolution, screen),
+        DeviceKind::KastioSink | DeviceKind::UsbIpad => sink_frame(resolution, screen),
     };
     let bitrate = bitrate_limits(frame, fps);
     log::info!(
@@ -375,8 +416,15 @@ async fn cast(args: Args) -> Result {
         screen,
         bitrate.max / 1000
     );
-    let session = random_session_id().map_err(|e| e.to_string())?;
-    let token = random_token().map_err(|e| e.to_string())?;
+    // An iPad cannot be handed a token, so it uses the spec's USB profile.
+    let (session, token) = if ipad {
+        (usb_session(), usb_token())
+    } else {
+        (
+            random_session_id().map_err(|e| e.to_string())?,
+            random_token().map_err(|e| e.to_string())?,
+        )
+    };
     let config = Config {
         role: Role::Source,
         name: host_name(),
@@ -389,20 +437,27 @@ async fn cast(args: Args) -> Result {
         audio_bitrate: AUDIO_BITRATE,
         target_delay_ms: TARGET_DELAY_MS,
     };
-    let (source, mut events) = kastio_transport::listen(config, 0)
-        .await
-        .map_err(|e| e.to_string())?;
-    let host = address_towards(device.host).ok_or("no route to the TV")?;
-    let params = serde_json::json!({
-        "uri": uri::build(&host.to_string(), source.local_port(), &session),
-        "token": token.to_base64url(),
-    });
-    let launched = match launch(&device, &params, &mut saved).await {
-        Ok(launched) => launched,
-        Err(e) => {
-            source.close(None);
-            return Err(e);
-        }
+    // The forward to an iPad lives until the cast ends.
+    let (source, mut events, launched, _forward) = if ipad {
+        let (source, events, forward) = dial_ipad(&device, config).await?;
+        (source, events, Launched { previous: None }, Some(forward))
+    } else {
+        let (source, events) = kastio_transport::listen(config, 0)
+            .await
+            .map_err(|e| e.to_string())?;
+        let host = address_towards(device.host).ok_or("no route to the TV")?;
+        let params = serde_json::json!({
+            "uri": uri::build(&host.to_string(), source.local_port(), &session),
+            "token": token.to_base64url(),
+        });
+        let launched = match launch(&device, &params, &mut saved).await {
+            Ok(launched) => launched,
+            Err(e) => {
+                source.close(None);
+                return Err(e);
+            }
+        };
+        (source, events, launched, None)
     };
 
     let mut capture = capture;

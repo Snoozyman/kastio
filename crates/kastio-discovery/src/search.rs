@@ -35,25 +35,30 @@ pub enum DeviceKind {
     LgTv,
     /// A Kastio sink that announces itself, launched by HTTP POST.
     KastioSink,
+    /// An iPad on a USB cable, found through usbmuxd rather than SSDP. It
+    /// listens with the USB profile (spec: "USB profile") and the sender dials
+    /// it through a port forward.
+    UsbIpad,
 }
 
 impl DeviceKind {
-    /// Every kind, in the order searches are sent.
+    /// Every kind found over SSDP, in the order searches are sent.
     pub const ALL: [Self; 2] = [Self::LgTv, Self::KastioSink];
 
-    /// The SSDP search target for this kind.
+    /// The SSDP search target for this kind; none for a USB device.
     #[must_use]
-    pub const fn search_target(self) -> &'static str {
+    pub const fn search_target(self) -> Option<&'static str> {
         match self {
-            Self::LgTv => LG_TV_TARGET,
-            Self::KastioSink => KASTIO_SINK_TARGET,
+            Self::LgTv => Some(LG_TV_TARGET),
+            Self::KastioSink => Some(KASTIO_SINK_TARGET),
+            Self::UsbIpad => None,
         }
     }
 
     fn of(search_target: &str) -> Option<Self> {
         Self::ALL
             .into_iter()
-            .find(|k| k.search_target() == search_target)
+            .find(|k| k.search_target() == Some(search_target))
     }
 }
 
@@ -85,17 +90,17 @@ pub struct Reply {
     pub location: String,
 }
 
-/// The `M-SEARCH` for one kind.
+/// The `M-SEARCH` for one kind; none for a kind not found over SSDP.
 #[must_use]
-pub fn search_message(kind: DeviceKind) -> String {
-    format!(
+pub fn search_message(kind: DeviceKind) -> Option<String> {
+    let target = kind.search_target()?;
+    Some(format!(
         "M-SEARCH * HTTP/1.1\r\n\
          HOST: {SSDP_GROUP}:{SSDP_PORT}\r\n\
          MAN: \"ssdp:discover\"\r\n\
          MX: {MX}\r\n\
-         ST: {}\r\n\r\n",
-        kind.search_target()
-    )
+         ST: {target}\r\n\r\n"
+    ))
 }
 
 /// Reads a search reply sent from `source`. Returns `None` for anything that
@@ -293,10 +298,8 @@ pub async fn scan_to(target: SocketAddr, duration: Duration) -> Result<Vec<Devic
             break;
         }
         if now >= next_search {
-            for kind in DeviceKind::ALL {
-                socket
-                    .send_to(search_message(kind).as_bytes(), target)
-                    .await?;
+            for message in DeviceKind::ALL.into_iter().filter_map(search_message) {
+                socket.send_to(message.as_bytes(), target).await?;
             }
             next_search += RESEND;
         }
@@ -372,6 +375,16 @@ mod tests {
     }
 
     #[test]
+    fn usb_ipad_has_no_search_target() {
+        assert_eq!(DeviceKind::UsbIpad.search_target(), None);
+    }
+
+    #[test]
+    fn ssdp_kinds_leave_out_usb() {
+        assert!(!DeviceKind::ALL.contains(&DeviceKind::UsbIpad));
+    }
+
+    #[test]
     fn parse_reply_rejects_an_unknown_search_target() {
         let text = "HTTP/1.1 200 OK\r\nST: upnp:rootdevice\r\nUSN: uuid:abc\r\nLOCATION: http://192.168.0.20/\r\n\r\n";
         assert_eq!(parse_reply(text.as_bytes(), TV), None);
@@ -380,7 +393,7 @@ mod tests {
     #[test]
     fn parse_reply_rejects_a_search_request() {
         assert_eq!(
-            parse_reply(search_message(DeviceKind::LgTv).as_bytes(), TV),
+            parse_reply(search_message(DeviceKind::LgTv).unwrap().as_bytes(), TV),
             None
         );
     }
