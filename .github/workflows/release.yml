@@ -36,6 +36,9 @@ env:
   APPIMAGE_RUNTIME_URL: https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-x86_64
   APPIMAGE_RUNTIME_SHA256: 2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d
   ANDROID_NDK_VERSION: 28.2.13676358
+  # xtool builds the iPad receiver; on macOS it uses the runner's Xcode.
+  XTOOL_URL: https://github.com/xtool-org/xtool/releases/download/1.24.0/xtool.app.zip
+  XTOOL_SHA256: a56e98d69dea02a97a17e609f0ae8771c57ffaab23f1d62513fd9ada222026b3
 
 jobs:
   version:
@@ -195,9 +198,33 @@ jobs:
           path: dist/macos/*.dmg
           if-no-files-found: error
 
+  ios:
+    needs: version
+    # The iPad receiver, unsigned: whoever installs it signs it with their own
+    # Apple ID (xtool, AltStore, Sideloadly). A debug build, as iOS 12 needs
+    # (xtask/src/ios.rs).
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal --target aarch64-apple-ios
+      - name: xtool
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/xtool.zip" "$XTOOL_URL"
+          echo "$XTOOL_SHA256  $RUNNER_TEMP/xtool.zip" | shasum -a 256 -c
+          ditto -x -k "$RUNNER_TEMP/xtool.zip" "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/xtool.app/Contents/MacOS" >> "$GITHUB_PATH"
+      - run: xcodebuild -version && swift --version
+      - run: cargo xtask ios
+      - run: mv dist/ios/Kastio.ipa "dist/ios/Kastio-${{ needs.version.outputs.version }}-ipad.ipa"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ios
+          path: dist/ios/*.ipa
+          if-no-files-found: error
+
   release:
     if: startsWith(github.ref, 'refs/tags/')
-    needs: [version, linux, webos, android, macos]
+    needs: [version, linux, webos, android, macos, ios]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -205,7 +232,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           path: files
-          pattern: "{linux,tv,android,macos}"
+          pattern: "{linux,tv,android,macos,ios}"
           merge-multiple: true
       - name: GitHub release
         env:
