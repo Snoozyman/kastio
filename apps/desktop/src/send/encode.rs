@@ -3,7 +3,8 @@
 //! H.264 and AAC-LC encoding with FFmpeg for the sender.
 //!
 //! H.264 tries NVENC, then VAAPI on each render node (AMD and Intel, through
-//! [`super::hwenc`]), then VideoToolbox (macOS), then libx264 when the FFmpeg
+//! [`super::hwenc`]), then VideoToolbox (macOS), then AMF, Quick Sync and
+//! Media Foundation (Windows), then libx264 when the FFmpeg
 //! build has it (docs/plan.md,
 //! desktop sender). `KASTIO_VIDEO_ENCODER=<name>` tries only that encoder,
 //! for testing one that would otherwise lose to an earlier one. Output is Annex B
@@ -57,7 +58,7 @@ struct Candidate {
 /// The environment variable that limits the encoders tried to one.
 const ENCODER_VAR: &str = "KASTIO_VIDEO_ENCODER";
 
-static CANDIDATES: [Candidate; 4] = [
+static CANDIDATES: [Candidate; 7] = [
     Candidate {
         name: "h264_nvenc",
         format: Pixel::YUV420P,
@@ -92,6 +93,47 @@ static CANDIDATES: [Candidate; 4] = [
             ("realtime", "1"),
             // Hardware only: a software fallback would be slower than libx264.
             ("allow_sw", "0"),
+        ],
+    },
+    // AMD on Windows. Fixed rate: whether AMF follows a new bitrate mid-stream
+    // is unchecked, so it is reopened like VAAPI.
+    Candidate {
+        name: "h264_amf",
+        format: Pixel::NV12,
+        vaapi: false,
+        fixed_rate: true,
+        options: &[
+            ("usage", "ultralowlatency"),
+            ("quality", "speed"),
+            ("rc", "cbr"),
+            ("latency", "1"),
+        ],
+    },
+    // Intel Quick Sync.
+    Candidate {
+        name: "h264_qsv",
+        format: Pixel::NV12,
+        vaapi: false,
+        fixed_rate: true,
+        options: &[
+            ("preset", "veryfast"),
+            ("async_depth", "1"),
+            ("look_ahead", "0"),
+            ("low_delay_brc", "1"),
+            ("forced_idr", "1"),
+        ],
+    },
+    // Media Foundation: whatever hardware encoder Windows offers.
+    Candidate {
+        name: "h264_mf",
+        format: Pixel::NV12,
+        vaapi: false,
+        fixed_rate: true,
+        options: &[
+            // Hardware only: its software encoder would lose to libx264.
+            ("hw_encoding", "1"),
+            ("scenario", "display_remoting"),
+            ("rate_control", "cbr"),
         ],
     },
     Candidate {
