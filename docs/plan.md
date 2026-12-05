@@ -121,6 +121,7 @@ The desktop sender extends the Linux desktop to an iPad over the USB cable, the 
 - **Build:** `cargo xtask ios` builds the `.ipa` with xtool on Linux (decided 2026-12-05); the Mac is not needed.
 - **Phases:** I1 transport and C ABI (gate: `cargo xtask check`, a dialing source streams to a listening sink); I2 hardware spike (`apps/ios-receiver` runs the core on the iPad and a test source reaches its loopback listener through `iproxy`); I3 iPad receiver; I4 desktop USB device and the sized KDE output.
 - **I2 result (2026-12-05):** passed on the iPad Air 1 (iOS 12.5.8). Installed from Linux with xtool after one retry of a transient 409 from Apple (xtool issues #308, #339); the test source dialed through `iproxy` and streamed for about 25 s, 1924 frames, none dropped, the bitrate rising to the 12 Mbit/s ceiling.
+- **I3 result (2026-12-05):** passed on the iPad Air 1, as a debug build (a release build crashes at launch on iOS 12; see `xtask/src/ios.rs`). The test clip (160x90) and a 1080p30 clip at 8 Mbit/s play at 30 fps with sound, audio leading; the iPad reports about 103 ms to the source, steady. About 60 ms of that is above the 40 ms playout delay and is not yet explained (late frames or buffered sound).
 - **Gate:** with the iPad plugged in and paired, `kastio cast` to it on KDE Wayland adds a display the iPad's shape; windows dragged onto it play on the iPad with sound, and the latency the iPad reports holds flat for 10 minutes.
 
 ### Android app
