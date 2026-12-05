@@ -4,6 +4,7 @@
 
 #![forbid(unsafe_code)]
 
+mod ios;
 mod linux;
 mod macos;
 mod version;
@@ -35,6 +36,7 @@ tasks:
   macos     Kastio.app and a .dmg in dist/macos (on a Mac with Homebrew FFmpeg)
   linux     the desktop app with its FFmpeg as a tarball in dist/, and an AppImage
             with KASTIO_APPIMAGETOOL set (needs patchelf)
+  ios       the iPad receiver (.ipa) in dist/ios, with xtool on Linux or a Mac
   version [<x.y.z> | --check <tag>]
             print, check or set the one version every app carries
   header    regenerate crates/kastio-ffi/include/kastio.h with cbindgen
@@ -62,6 +64,7 @@ fn main() -> ExitCode {
         Some("webos-repo") => webos_repo_task(&env::args().skip(2).collect::<Vec<_>>()),
         Some("macos") => macos::macos(),
         Some("linux") => linux::linux(),
+        Some("ios") => ios::ios(),
         Some("header") => header(),
         Some("vectors") => vectors(),
         // A "possible" leak is std's main-thread handle, kept for the

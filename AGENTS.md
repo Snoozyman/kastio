@@ -98,6 +98,7 @@ bindings/android/     Kotlin and JNI wrapper (AAR)
 bindings/web/         TypeScript wrapper (npm package)
 apps/android-sender/  Quick Settings tile and settings screen
 apps/webos-receiver/  the TV app (.ipk)
+apps/ios-receiver/    the iPad receiver over USB (xtool, Swift)
 tools/                test-sink, netsim, vector generator
 xtask/                build orchestration
 ```
@@ -134,6 +135,7 @@ cargo xtask webos-native  native receiver for webOS TVs plus its .ipk (webOS too
 cargo xtask webos-repo <base-url>  both receivers plus a Homebrew Channel repository in dist/webos-repo
 cargo xtask macos      Kastio.app and a .dmg in dist/macos (on a Mac with Homebrew FFmpeg)
 cargo xtask linux      the desktop app plus its FFmpeg as a tarball, and an AppImage with KASTIO_APPIMAGETOOL (patchelf required)
+cargo xtask ios        the iPad receiver (.ipa) in dist/ios, with xtool on Linux or a Mac
 cargo xtask version [<x.y.z> | --check <tag>]  print, check or set the one version every app carries
 cargo xtask header     regenerate kastio.h with cbindgen
 cargo xtask valgrind   run the C smoke test against kastio.h under valgrind

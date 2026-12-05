@@ -1,0 +1,5 @@
+module CKastio [system] {
+    header "../../../../crates/kastio-ffi/include/kastio.h"
+    link "kastio_ffi"
+    export *
+}
