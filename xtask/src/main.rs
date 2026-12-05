@@ -669,6 +669,22 @@ fn run(cmd: &mut Command) -> Result {
     }
 }
 
+/// A symbolic link at `link` to `target`. The AppImage and the `.dmg` need
+/// them, and both are built on Unix only.
+fn symlink(target: &str, link: &Path) -> Result {
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(target, link)?;
+        Ok(())
+    }
+    #[cfg(not(unix))]
+    Err(format!(
+        "cannot link {} to {target}: needs a Unix host",
+        link.display()
+    )
+    .into())
+}
+
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()

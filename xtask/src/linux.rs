@@ -120,8 +120,8 @@ fn appimage(bundle: &Path, app_dir: &Path, image: &Path, tool: &std::ffi::OsStr)
     }
     run(Command::new("cp").arg("-R").arg(bundle).arg(app_dir))?;
     // The AppImage runs `AppRun`; the run path resolves through the link.
-    std::os::unix::fs::symlink("kastio", app_dir.join("AppRun"))?;
-    std::os::unix::fs::symlink("kastio.svg", app_dir.join(".DirIcon"))?;
+    crate::symlink("kastio", &app_dir.join("AppRun"))?;
+    crate::symlink("kastio.svg", &app_dir.join(".DirIcon"))?;
     let mut cmd = Command::new(tool);
     if let Some(runtime) = std::env::var_os("KASTIO_APPIMAGE_RUNTIME") {
         cmd.arg("--runtime-file").arg(runtime);
@@ -186,11 +186,15 @@ fn parse_ldd(listing: &str) -> Result<Vec<(String, PathBuf)>> {
 /// Copies `from` to `to` with owner write permission, for `patchelf`; an
 /// error names the file.
 fn copy_writable(from: &Path, to: &Path) -> Result {
-    use std::os::unix::fs::PermissionsExt;
     fs::copy(from, to).map_err(|e| format!("cannot copy {}: {e}", from.display()))?;
-    let mut perms = fs::metadata(to)?.permissions();
-    perms.set_mode(perms.mode() | 0o200);
-    fs::set_permissions(to, perms)?;
+    // The bundle is built on Linux only; elsewhere this only has to compile.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mut perms = fs::metadata(to)?.permissions();
+        perms.set_mode(perms.mode() | 0o200);
+        fs::set_permissions(to, perms)?;
+    }
     Ok(())
 }
 
