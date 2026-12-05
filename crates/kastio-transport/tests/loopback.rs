@@ -233,8 +233,11 @@ async fn reselect_should_reach_sink_as_new_select() {
 }
 
 /// The sink listens on loopback and the source dials, as over USB (usbmuxd
+/// lets only the computer open connections to an iPad). With `probe`, a bare
+/// TCP connection opens and closes first, as when the sender waits for its
+/// port forward to come up.
 /// lets only the computer open connections to an iPad).
-async fn reversed_streaming() -> Pair {
+async fn reversed_streaming(probe: bool) -> Pair {
     let session = SessionId::from_bytes([0x24; 16]);
     let (sink, mut sink_events) = listen_on(
         config(Role::Sink, &session, [3; 32]),
@@ -242,6 +245,12 @@ async fn reversed_streaming() -> Pair {
     )
     .await
     .unwrap();
+    if probe {
+        let tcp = tokio::net::TcpStream::connect(sink.local_addr())
+            .await
+            .unwrap();
+        drop(tcp);
+    }
     let target = uri::build("127.0.0.1", sink.local_port(), &session);
     let (source, mut source_events) = connect(&target, config(Role::Source, &session, [3; 32]))
         .await
@@ -266,7 +275,7 @@ async fn reversed_streaming() -> Pair {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn listening_sink_should_receive_frames_from_dialing_source() {
-    let mut p = reversed_streaming().await;
+    let mut p = reversed_streaming(false).await;
     let pts = kastio_transport::now().as_micros() as u64;
     p.source
         .send_frame(1, Flags::CONFIG, pts, b"sps-pps")
@@ -293,4 +302,14 @@ async fn listen_on_loopback_should_bind_only_loopback() {
     .await
     .unwrap();
     assert_eq!(sink.local_addr().ip(), Ipv4Addr::LOCALHOST);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn listening_sink_should_ignore_a_probe_and_serve_the_next_peer() {
+    let mut p = reversed_streaming(true).await;
+    let pts = kastio_transport::now().as_micros() as u64;
+    p.source
+        .send_frame(1, Flags::CONFIG, pts, b"sps-pps")
+        .unwrap();
+    next_matching(&mut p.sink_events, |e| matches!(e, Event::Frame { .. })).await;
 }
