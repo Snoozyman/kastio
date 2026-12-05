@@ -4,6 +4,7 @@
 
 #![cfg(test)]
 
+use std::net::{Ipv4Addr, SocketAddr};
 use std::time::Duration;
 
 use kastio_proto::congestion::BitrateLimits;
@@ -11,7 +12,7 @@ use kastio_proto::control::{AudioCapability, VideoCapability};
 use kastio_proto::negotiate::Capabilities;
 use kastio_proto::session::{CloseReason, FEATURE_STATS, ReceiverReport, code};
 use kastio_proto::{Config, Event, Flags, Role, SessionId, State, Token};
-use kastio_transport::{Events, Handle, connect, listen, random_nonce, uri};
+use kastio_transport::{Events, Handle, connect, listen, listen_on, random_nonce, uri};
 use tokio::time::timeout;
 
 const WAIT: Duration = Duration::from_secs(5);
@@ -229,4 +230,67 @@ async fn reselect_should_reach_sink_as_new_select() {
         unreachable!()
     };
     p.sink.ready(select.select_id).unwrap();
+}
+
+/// The sink listens on loopback and the source dials, as over USB (usbmuxd
+/// lets only the computer open connections to an iPad).
+async fn reversed_streaming() -> Pair {
+    let session = SessionId::from_bytes([0x24; 16]);
+    let (sink, mut sink_events) = listen_on(
+        config(Role::Sink, &session, [3; 32]),
+        SocketAddr::from((Ipv4Addr::LOCALHOST, 0)),
+    )
+    .await
+    .unwrap();
+    let target = uri::build("127.0.0.1", sink.local_port(), &session);
+    let (source, mut source_events) = connect(&target, config(Role::Source, &session, [3; 32]))
+        .await
+        .unwrap();
+    let Event::Select(select) =
+        next_matching(&mut sink_events, |e| matches!(e, Event::Select(_))).await
+    else {
+        unreachable!()
+    };
+    sink.ready(select.select_id).unwrap();
+    next_matching(&mut source_events, |e| {
+        *e == Event::StateChanged(State::Streaming)
+    })
+    .await;
+    Pair {
+        source,
+        source_events,
+        sink,
+        sink_events,
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn listening_sink_should_receive_frames_from_dialing_source() {
+    let mut p = reversed_streaming().await;
+    let pts = kastio_transport::now().as_micros() as u64;
+    p.source
+        .send_frame(1, Flags::CONFIG, pts, b"sps-pps")
+        .unwrap();
+    p.source.send_frame(1, Flags::KEY, pts, &[9; 1000]).unwrap();
+    let event = next_matching(
+        &mut p.sink_events,
+        |e| matches!(e, Event::Frame { header, .. } if header.flags.contains(Flags::KEY)),
+    )
+    .await;
+    let Event::Frame { payload, .. } = event else {
+        unreachable!()
+    };
+    assert_eq!(payload, vec![9; 1000]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn listen_on_loopback_should_bind_only_loopback() {
+    let session = SessionId::from_bytes([0x24; 16]);
+    let (sink, _events) = listen_on(
+        config(Role::Sink, &session, [3; 32]),
+        SocketAddr::from((Ipv4Addr::LOCALHOST, 0)),
+    )
+    .await
+    .unwrap();
+    assert_eq!(sink.local_addr().ip(), Ipv4Addr::LOCALHOST);
 }

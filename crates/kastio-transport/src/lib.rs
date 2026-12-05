@@ -2,8 +2,9 @@
 
 //! Tokio WebSocket transport that drives the `kastio-proto` core.
 //!
-//! [`listen`] runs the listening side (the phone, a source) and [`connect`]
-//! the dialing side (a sink). Both return a [`Handle`] for app calls and a
+//! [`listen`] runs the listening side (usually the phone, a source) and
+//! [`connect`] the dialing side (usually a sink); either role may take
+//! either side (see [`listen_on`]). Both return a [`Handle`] for app calls and a
 //! channel of [`Event`]s. Frames go straight into the core's send queue, and
 //! the core hands a message to the socket only when it can be written at once,
 //! so congestion control sees the real backlog.
@@ -88,7 +89,7 @@ impl Inner {
 #[derive(Debug, Clone)]
 pub struct Handle {
     inner: Arc<Inner>,
-    local_port: u16,
+    local_addr: SocketAddr,
 }
 
 impl Handle {
@@ -180,10 +181,18 @@ impl Handle {
             })
     }
 
-    /// Port the listener is bound to (source), or the local port (sink).
+    /// Port the listener is bound to, or the local port of a dialed
+    /// connection.
     #[must_use]
     pub const fn local_port(&self) -> u16 {
-        self.local_port
+        self.local_addr.port()
+    }
+
+    /// Address the listener is bound to, or the local end of a dialed
+    /// connection.
+    #[must_use]
+    pub const fn local_addr(&self) -> SocketAddr {
+        self.local_addr
     }
 
     fn with_session<T>(
@@ -210,8 +219,9 @@ fn new_inner() -> Arc<Inner> {
     })
 }
 
-/// Source side: listens on `port` (0 picks one) on all IPv4 interfaces and
-/// serves the first peer that opens `/cast/v1` with subprotocol `cast.v1`.
+/// Listens on `port` (0 picks one) on all IPv4 interfaces and serves the
+/// first peer that opens `/cast/v1` with subprotocol `cast.v1`. Usually the
+/// source; see [`listen_on`].
 ///
 /// Must be called within a Tokio runtime; the session runs on it.
 ///
@@ -219,15 +229,34 @@ fn new_inner() -> Arc<Inner> {
 ///
 /// Returns [`TransportError::Io`] if the port cannot be bound.
 pub async fn listen(config: Config, port: u16) -> Result<(Handle, Events), TransportError> {
-    let listener = TcpListener::bind(SocketAddr::from((Ipv4Addr::UNSPECIFIED, port))).await?;
-    let local_port = listener.local_addr()?.port();
+    listen_on(config, SocketAddr::from((Ipv4Addr::UNSPECIFIED, port))).await
+}
+
+/// Listens on `addr` and serves the first peer that opens `/cast/v1`.
+///
+/// Either media role may listen (spec: "Listener and dialer"). A sink that
+/// is reached through a USB port forward binds loopback, so only the
+/// forward can reach it.
+///
+/// Must be called within a Tokio runtime; the session runs on it.
+///
+/// # Errors
+///
+/// Returns [`TransportError::Io`] if the address cannot be bound.
+pub async fn listen_on(
+    config: Config,
+    addr: SocketAddr,
+) -> Result<(Handle, Events), TransportError> {
+    let listener = TcpListener::bind(addr).await?;
+    let local_addr = listener.local_addr()?;
     let inner = new_inner();
     let (events_tx, events) = mpsc::unbounded_channel();
     tokio::spawn(io::serve(listener, config, Arc::clone(&inner), events_tx));
-    Ok((Handle { inner, local_port }, events))
+    Ok((Handle { inner, local_addr }, events))
 }
 
-/// Sink side: dials a `cast://` connect URI.
+/// Dials a `cast://` connect URI. Usually the sink; a source dials a sink
+/// that listens, as over USB.
 ///
 /// # Errors
 ///
@@ -239,13 +268,13 @@ pub async fn connect(
 ) -> Result<(Handle, Events), TransportError> {
     let target = uri::parse(connect_uri)?;
     let tcp = TcpStream::connect((target.host.as_str(), target.port)).await?;
-    let local_port = tcp.local_addr()?.port();
+    let local_addr = tcp.local_addr()?;
     let ws = io::client_handshake(tcp, &target).await?;
     let inner = new_inner();
     inner.lock().session = Some(Session::new(config, now()));
     let (events_tx, events) = mpsc::unbounded_channel();
     tokio::spawn(io::run(ws, Arc::clone(&inner), events_tx));
-    Ok((Handle { inner, local_port }, events))
+    Ok((Handle { inner, local_addr }, events))
 }
 
 /// 16 fresh random bytes for `hello`.
