@@ -13,7 +13,7 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         // iOS suspends the listener in the background; keep the screen on.
         application.isIdleTimerDisabled = true
         let window = UIWindow(frame: UIScreen.main.bounds)
-        window.rootViewController = SpikeViewController()
+        window.rootViewController = PlayerViewController()
         window.makeKeyAndVisible()
         self.window = window
         return true

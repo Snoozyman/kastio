@@ -1,8 +1,8 @@
 # Kastio iPad receiver
 
-Plays a cast from the Kastio desktop app on an iPad over the USB cable. The iPad is the sink and listens on loopback; the computer dials it through usbmuxd (`iproxy`), using the fixed values of the spec's "USB profile". The trust is the usbmux pairing.
+Plays a cast from the computer on an iPad over the USB cable. The iPad is the sink and listens on loopback; the computer dials it through usbmuxd (`iproxy`), using the fixed values of the spec's "USB profile". The trust is the usbmux pairing.
 
-Status: phase I2 spike. The app links the Rust core, listens, accepts each `select` and counts the frames that arrive. It does not decode yet.
+Status: phase I3. H.264 is decoded by an `AVSampleBufferDisplayLayer` (VideoToolbox in hardware), AAC by an `AudioQueue`. Audio is the master clock, as the spec's "Timing and A/V sync" asks, and the app reports latency to the source with `kastio_sink_report`. It advertises up to 1920x1080 at 30 fps for now.
 
 The first device is an iPad Air 1 (iOS 12.5.8), so the app targets iOS 12.2 and sticks to iOS 12 APIs. `ObjCSelfShim.swift` supplies `objc_opt_self`, which iOS 12's libobjc lacks.
 
@@ -11,18 +11,36 @@ The first device is an iPad Air 1 (iOS 12.5.8), so the app targets iOS 12.2 and 
 On Linux or a Mac, with xtool set up (`xtool setup`; a free Apple ID works, and its profile lasts 7 days):
 
 ```bash
-cargo xtask ios          # dist/ios/Kastio.ipa
+cargo xtask ios          # dist/ios/Kastio.ipa, a release build
 ```
 
-This builds `kastio-ffi` as a static library for `aarch64-apple-ios` and then the app with `xtool dev build --ipa`.
+This builds `kastio-ffi` as a static library for `aarch64-apple-ios` and then the app with `xtool dev build --configuration release --ipa`.
 
-## Phase I2 check (needs the iPad)
+## Install
 
-1. Pair once, if not done yet: `idevicepair pair`, tap Trust on the iPad, then `idevice_id -l` prints its UDID.
-2. Install: `cd apps/ios-receiver && xtool dev run --usb`. If it installs but does not launch (older iOS), use `xtool install dist/ios/Kastio.ipa` from the repository root and tap the Kastio icon.
-3. First launch only: trust the developer under **Settings → General → Profiles & Device Management**.
-4. The iPad shows `ABI version: 0` and `listen 127.0.0.1:47001: ok`.
-5. On the computer: `iproxy 47001:47001` (older libusbmuxd: `iproxy 47001 47001`), and in a second terminal `cargo run -p kastio-test-source -- --dial-usb 47001`.
-6. Expected: the terminal prints `streaming`; the iPad shows `state: streaming`, a `select` with an H.264 track at 1920x1080, 30 fps and an AAC track, `ready status: 0`, and video and audio frame counts that keep rising. Stopping the test source returns the iPad to listening.
+1. Pair once: `idevicepair pair`, tap Trust on the iPad; `idevice_id -l` then prints its UDID.
+2. `xtool install --usb dist/ios/Kastio.ipa` from the repository root, then tap the Kastio icon. If it fails with a 409 "no current IOS devices", retry once: Apple registers the device a moment late (xtool issues #308, #339).
+3. First install only: trust the developer under **Settings → General → Profiles & Device Management**.
 
-If the app closes at once, collect the crash log with `idevicecrashreport -e -k .` and look for `KastioReceiver-*.ips`.
+The iPad shows "Kastio, Waiting for the computer". A tap shows or hides the status line at the bottom left.
+
+## Phase I3 check
+
+1. On the computer: `iproxy 47001:47001` (older libusbmuxd: `iproxy 47001 47001`).
+2. The small clip: `cargo run -p kastio-test-source -- --dial-usb 47001`.
+   - The iPad plays a 160x90 test picture, scaled up, with sound.
+   - The terminal's `latency` is no longer 0 ms after a few seconds.
+3. A 1080p30 clip, to check the A7 decodes full HD:
+
+   ```bash
+   ffmpeg -f lavfi -i testsrc2=size=1920x1080:rate=30 -t 60 -c:v libx264 -profile:v high \
+     -bf 0 -g 60 -pix_fmt yuv420p -b:v 8M -bsf:v h264_mp4toannexb -f h264 /tmp/clip1080.h264
+   ffmpeg -f lavfi -i "sine=frequency=440:sample_rate=48000" -t 60 -ac 2 -c:a aac -b:a 128k \
+     -f adts /tmp/clip.aac
+   cargo run -p kastio-test-source -- --dial-usb 47001 --video /tmp/clip1080.h264 --audio /tmp/clip.aac
+   ```
+
+   The test picture moves smoothly with a steady tone; the status line shows about 30 fps and few or no skipped frames.
+4. Report back: the status line text for each clip (state, fps, latency, skipped, the `video:` and `audio:` lines), the terminal's last `latency`, and whether picture and sound play.
+
+If there is no sound but the `audio:` line says `playing`, the queue may want the AAC configuration as a magic cookie; tell me and I will add it. If the app closes at once, collect the crash log with `idevicecrashreport -e -k .` and look for `KastioReceiver-*.ips`.

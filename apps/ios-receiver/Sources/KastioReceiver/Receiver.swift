@@ -18,10 +18,27 @@ enum UsbProfile {
     static let port: UInt16 = 47001
 }
 
+/// One frame from the source, copied out of the library's buffer.
+struct Frame {
+    let type: UInt8
+    let flags: UInt8
+    let track: UInt8
+    let data: [UInt8]
+    /// When to present it, on `CLOCK_MONOTONIC`; 0 until the clock offset is
+    /// known.
+    let renderAtMicros: UInt64
+    /// Presentation time on the source's media clock.
+    let ptsMicros: UInt64
+
+    var isVideo: Bool { type == UInt8(KASTIO_TYPE_VIDEO) }
+    var isKey: Bool { flags & UInt8(KASTIO_FLAG_KEY) != 0 }
+    var isConfig: Bool { flags & UInt8(KASTIO_FLAG_CONFIG) != 0 }
+}
+
 protocol ReceiverDelegate: AnyObject {
     func receiver(_ receiver: Receiver, didChangeState state: Int32)
     func receiver(_ receiver: Receiver, didSelect json: String)
-    func receiver(_ receiver: Receiver, didReceive type: UInt8, flags: UInt8, bytes: Int)
+    func receiver(_ receiver: Receiver, didReceive frame: Frame)
     func receiver(_ receiver: Receiver, didFail code: Int32, message: String)
 }
 
@@ -46,9 +63,13 @@ final class Receiver {
             guard let r = Receiver.from(user), let json = json else { return }
             r.delegate?.receiver(r, didSelect: String(cString: json))
         }
-        callbacks.on_frame = { user, frame, _ in
+        callbacks.on_frame = { user, frame, renderAt in
             guard let r = Receiver.from(user), let f = frame?.pointee else { return }
-            r.delegate?.receiver(r, didReceive: f.type, flags: f.flags, bytes: Int(f.len))
+            let data = f.data.map { Array(UnsafeBufferPointer(start: $0, count: f.len)) } ?? []
+            r.delegate?.receiver(r, didReceive: Frame(
+                type: f.type, flags: f.flags, track: f.track, data: data, renderAtMicros: renderAt,
+                ptsMicros: f.pts_us
+            ))
         }
         callbacks.on_error = { user, code, message in
             guard let r = Receiver.from(user) else { return }
@@ -84,6 +105,12 @@ final class Receiver {
     func ready(selectId: UInt64) -> kastio_status {
         guard let session = session else { return KASTIO_ERR_STATE }
         return kastio_sink_ready(session, selectId)
+    }
+
+    /// The numbers the next `stats` message carries to the source.
+    func report(bufferMs: UInt32, decodeMs: UInt32, latencyMs: UInt32) {
+        guard let session = session else { return }
+        _ = kastio_sink_report(session, bufferMs, decodeMs, latencyMs)
     }
 
     func stop() {
