@@ -170,6 +170,9 @@ fn settle(tray: Option<&Tray>, action: Option<Action>) -> Option<Action> {
 fn open_page(url: &str) {
     let opener = if cfg!(target_os = "macos") {
         "open"
+    } else if cfg!(windows) {
+        // Opens a URL in the default browser, with no console window.
+        "explorer"
     } else {
         "xdg-open"
     };

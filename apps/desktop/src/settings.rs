@@ -123,7 +123,7 @@ fn ui(ui: &mut egui::Ui, choices: &mut Choices, can_extend: bool) {
 }
 
 /// The desktop's UI font: what fontconfig picks for sans-serif on Linux,
-/// the system font on macOS.
+/// the system font on macOS, Segoe UI on Windows.
 fn system_font() -> Option<Vec<u8>> {
     let mut candidates = Vec::new();
     if cfg!(target_os = "linux") {
@@ -141,6 +141,9 @@ fn system_font() -> Option<Vec<u8>> {
             ]
             .map(String::from),
         );
+    } else if cfg!(windows) {
+        let fonts = std::env::var("WINDIR").unwrap_or_else(|_| r"C:\Windows".into()) + r"\Fonts\";
+        candidates.extend(["segoeui.ttf", "arial.ttf"].map(|name| format!("{fonts}{name}")));
     } else {
         candidates.extend(
             [
