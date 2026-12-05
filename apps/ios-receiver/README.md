@@ -2,7 +2,7 @@
 
 Plays a cast from the computer on an iPad over the USB cable. The iPad is the sink and listens on loopback; the computer dials it through usbmuxd (`iproxy`), using the fixed values of the spec's "USB profile". The trust is the usbmux pairing.
 
-Status: phase I3. H.264 is decoded by an `AVSampleBufferDisplayLayer` (VideoToolbox in hardware), AAC by an `AudioQueue`. Audio is the master clock, as the spec's "Timing and A/V sync" asks, and the app reports latency to the source with `kastio_sink_report`. It advertises up to 1920x1080 at 30 fps for now.
+Status: phase I4. The desktop app casts to it (`kastio cast`, or the tray). H.264 is decoded by an `AVSampleBufferDisplayLayer` (VideoToolbox in hardware), AAC by an `AudioQueue`. Audio is the master clock, as the spec's "Timing and A/V sync" asks, and the app reports latency to the source with `kastio_sink_report`. It advertises up to 1920x1080 at 30 fps for now.
 
 The first device is an iPad Air 1 (iOS 12.5.8), so the app targets iOS 12.2 and sticks to iOS 12 APIs. `ObjCSelfShim.swift` supplies `objc_opt_self`, which iOS 12's libobjc lacks.
 
@@ -24,7 +24,18 @@ This builds `kastio-ffi` as a static library for `aarch64-apple-ios` and then th
 
 The iPad shows "Kastio, Waiting for the computer". A tap shows or hides the status line at the bottom left.
 
-## Phase I3 check
+## Casting from the desktop
+
+Open the Kastio app on the iPad first, then on the computer:
+
+```bash
+kastio cast --list            # the iPad shows as "iPad (USB)"
+kastio cast --tv iPad         # or pick it in the tray
+```
+
+The cast forwards the port with `iproxy` by itself. On KDE Plasma it adds a 1440x1080 display for the iPad (Display settings shows it while the cast runs); elsewhere the portal adds one at its own size, and `--screen mirror` mirrors a screen instead.
+
+## Test clips without the desktop app (the I3 check)
 
 1. On the computer: `iproxy 47001:47001` (older libusbmuxd: `iproxy 47001 47001`).
 2. The small clip: `cargo run -p kastio-test-source -- --dial-usb 47001`.
