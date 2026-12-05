@@ -4,7 +4,8 @@
 //! [`Capture`]: two receivers and the screen size. Each platform supplies
 //! [`start`]: Linux from the ScreenCast desktop portal and PipeWire
 //! ([`linux`]), macOS from ScreenCaptureKit through a Swift helper process
-//! ([`macos`]).
+//! ([`macos`]), Windows from FFmpeg's `ddagrab` or `gdigrab` and a WASAPI
+//! loopback ([`windows`]).
 //!
 //! Frames are timestamped on [`kastio_transport::now`] when the OS hands them
 //! over, so they share the clock the session sends on. Both channels are
@@ -17,6 +18,8 @@ mod kwin;
 mod linux;
 #[cfg(target_os = "macos")]
 mod macos;
+#[cfg(windows)]
+mod windows;
 
 use std::sync::mpsc::Receiver;
 use std::time::Duration;
@@ -25,6 +28,8 @@ use std::time::Duration;
 pub use linux::{can_extend, start};
 #[cfg(target_os = "macos")]
 pub use macos::start;
+#[cfg(windows)]
+pub use windows::start;
 
 /// The sound format the sender encodes: 48 kHz stereo, as the spec's MVP profile requires.
 pub const AUDIO_RATE: u32 = 48_000;
@@ -140,7 +145,7 @@ pub struct SoundSetup {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(
     not(target_os = "linux"),
-    expect(dead_code, reason = "macOS captures BGRA only")
+    expect(dead_code, reason = "macOS and Windows capture BGRA only")
 )]
 pub enum PixelFormat {
     /// B, G, R, unused.
@@ -196,8 +201,12 @@ pub enum CaptureError {
     #[cfg(target_os = "macos")]
     #[error("screen capture: {0}")]
     Helper(String),
+    /// Neither Desktop Duplication nor GDI could capture the screen.
+    #[cfg(windows)]
+    #[error("screen capture: {0}")]
+    Grab(String),
     /// This OS has no screen capture yet.
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
     #[error("casting the screen is not supported on this OS yet")]
     Unsupported,
     /// [`Screen::Extend`] on a desktop that cannot add a display.
@@ -262,9 +271,8 @@ impl Capture {
     }
 }
 
-/// No screen capture on this OS yet; the sender reports it and stops. Nor
-/// can it add a display (Windows would need a display driver).
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+/// No screen capture on this OS yet; the sender reports it and stops.
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
 pub async fn start(
     _restore_token: Option<&str>,
     screen: Screen,
