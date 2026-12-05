@@ -5,8 +5,8 @@
 //!
 //! The Rust core is built as a static library for `aarch64-apple-ios` (only
 //! the static library: linking a `cdylib` would need Apple's linker), then
-//! `xtool dev build --ipa` builds `apps/ios-receiver` against it. Installing
-//! on the iPad is `xtool dev run --usb` in that folder, or `xtool install`.
+//! `xtool dev build --configuration release --ipa` builds `apps/ios-receiver`
+//! against it. Install it with `xtool install dist/ios/Kastio.ipa`.
 
 use std::env;
 use std::fs;
@@ -43,7 +43,7 @@ pub fn ios() -> Result {
 
     let app = root().join("apps/ios-receiver");
     run(Command::new("xtool")
-        .args(["dev", "build", "--ipa"])
+        .args(["dev", "build", "--configuration", "release", "--ipa"])
         .current_dir(&app))?;
     let dist = root().join("dist/ios");
     fs::create_dir_all(&dist)?;
