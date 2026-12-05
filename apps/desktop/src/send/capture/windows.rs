@@ -277,7 +277,7 @@ fn loopback(audio: SyncSender<AudioChunk>) -> Result<cpal::Stream, String> {
     let mut converter = Converter::new(stream_config.channels, stream_config.sample_rate);
     let stream = device
         .build_input_stream(
-            &stream_config,
+            stream_config,
             move |data: &[f32], _: &cpal::InputCallbackInfo| {
                 let captured = kastio_transport::now();
                 let samples = converter.convert(data);
