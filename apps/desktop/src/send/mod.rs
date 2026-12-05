@@ -60,6 +60,8 @@ const AUDIO_BITRATE: u32 = 128_000;
 /// How long the cast waits for PipeWire to report the screen's real size.
 const SIZE_WAIT: Duration = Duration::from_secs(2);
 const TARGET_DELAY_MS: u64 = 40;
+/// The playout delay asked of an iPad: a USB cable has next to no jitter.
+const USB_TARGET_DELAY_MS: u64 = 15;
 /// The display added for an iPad: 4:3 like its screen, and the size it is
 /// sent at, as the iPad decodes up to 1920x1080 for now.
 const IPAD_DISPLAY: (u32, u32) = (1440, 1080);
@@ -435,7 +437,11 @@ async fn cast(args: Args) -> Result {
         features: vec![FEATURE_STATS.into()],
         bitrate,
         audio_bitrate: AUDIO_BITRATE,
-        target_delay_ms: TARGET_DELAY_MS,
+        target_delay_ms: if ipad {
+            USB_TARGET_DELAY_MS
+        } else {
+            TARGET_DELAY_MS
+        },
     };
     // The forward to an iPad lives until the cast ends.
     let (source, mut events, launched, _forward) = if ipad {
