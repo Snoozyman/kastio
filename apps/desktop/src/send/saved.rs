@@ -3,7 +3,8 @@
 //! What the sender remembers between casts: the SSAP client key each TV
 //! handed out (so it prompts once), the TV used last, and the portal's
 //! restore token (so the screen is shared without the dialog next time).
-//! Kept in `$XDG_CONFIG_HOME/kastio/sender.json`, readable only by the user.
+//! Kept in `$XDG_CONFIG_HOME/kastio/sender.json` (`%APPDATA%\Kastio` on
+//! Windows), readable only by the user.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -63,6 +64,17 @@ pub struct Saved {
     pub latest_release: Option<String>,
 }
 
+/// `%APPDATA%\Kastio\sender.json` on Windows, whose profile folder is the
+/// user's alone.
+#[cfg(windows)]
+fn path() -> Option<PathBuf> {
+    let base = std::env::var_os("APPDATA")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())?;
+    Some(base.join("Kastio").join("sender.json"))
+}
+
+#[cfg(not(windows))]
 fn path() -> Option<PathBuf> {
     let base = std::env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)

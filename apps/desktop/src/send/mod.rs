@@ -26,6 +26,7 @@ mod encode;
 mod hwenc;
 pub mod quality;
 pub mod saved;
+pub mod stop;
 pub mod usb;
 
 pub use capture::{Screen, Sound, can_extend};
@@ -521,8 +522,8 @@ async fn follow(
     let mut streaming = false;
     let mut waiting: Option<kastio_proto::control::Select> = None;
     let mut report = tokio::time::interval(Duration::from_secs(10));
-    let mut terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
-        .map_err(|e| e.to_string())?;
+    let stop = stop::requested();
+    tokio::pin!(stop);
     loop {
         tokio::select! {
             event = events.recv() => match event {
@@ -563,7 +564,7 @@ async fn follow(
                 );
             }
             _ = tokio::signal::ctrl_c() => break,
-            _ = terminate.recv() => break,
+            () = &mut stop => break,
         }
     }
     source.close(Some("the desktop stopped casting".into()));
