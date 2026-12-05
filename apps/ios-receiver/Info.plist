@@ -6,6 +6,10 @@
     <string>Kastio</string>
     <key>CFBundleName</key>
     <string>Kastio</string>
+    <key>CFBundleShortVersionString</key>
+    <string>0.2.0</string>
+    <key>CFBundleVersion</key>
+    <string>200</string>
     <key>UIRequiresFullScreen</key>
     <true/>
     <key>UIStatusBarHidden</key>

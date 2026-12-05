@@ -2,8 +2,8 @@
 
 //! `cargo xtask version`: one version for every app Kastio ships.
 //!
-//! The desktop app, the Android app, both webOS receivers and the Samsung
-//! receiver carry the same `major.minor.patch`. The libraries under `crates/`
+//! The desktop app, the Android app, both webOS receivers, the Samsung
+//! receiver and the iPad receiver carry the same `major.minor.patch`. The libraries under `crates/`
 //! are not shipped on their own and keep the workspace version.
 
 use std::fs;
@@ -25,9 +25,12 @@ enum Kind {
     Json,
     /// `versionName = "…"` and `versionCode = …` in a Gradle script.
     Gradle,
+    /// `CFBundleShortVersionString` and `CFBundleVersion` (the build number,
+    /// as Android's `versionCode`) in an Info.plist.
+    Plist,
 }
 
-const FIELDS: [Field; 5] = [
+const FIELDS: [Field; 6] = [
     Field {
         path: "apps/desktop/Cargo.toml",
         kind: Kind::Cargo,
@@ -47,6 +50,10 @@ const FIELDS: [Field; 5] = [
     Field {
         path: "apps/android-sender/app/build.gradle.kts",
         kind: Kind::Gradle,
+    },
+    Field {
+        path: "apps/ios-receiver/Info.plist",
+        kind: Kind::Plist,
     },
 ];
 
@@ -162,14 +169,41 @@ fn key(kind: Kind) -> &'static str {
         Kind::Cargo => "version = ",
         Kind::Json => "\"version\":",
         Kind::Gradle => "versionName = ",
+        Kind::Plist => "<key>CFBundleShortVersionString</key>",
     }
 }
 
+/// The `<string>` value that follows `<key>name</key>` in a plist.
+fn plist_string<'a>(text: &'a str, name: &str) -> Option<(usize, &'a str)> {
+    let key = format!("<key>{name}</key>");
+    let after = text.find(&key)? + key.len();
+    let open = after + text[after..].find("<string>")? + "<string>".len();
+    let close = text[open..].find("</string>")?;
+    // Only the value right after the key, not one further down.
+    text[after..open - "<string>".len()]
+        .trim()
+        .is_empty()
+        .then(|| (open, &text[open..open + close]))
+}
+
 fn read(text: &str, kind: Kind) -> Option<String> {
-    quoted_after(text, key(kind)).map(|(_, v)| v.to_owned())
+    match kind {
+        Kind::Plist => plist_string(text, "CFBundleShortVersionString").map(|(_, v)| v.to_owned()),
+        _ => quoted_after(text, key(kind)).map(|(_, v)| v.to_owned()),
+    }
 }
 
 fn write(text: &str, kind: Kind, new: &str, code: u32) -> Option<String> {
+    if let Kind::Plist = kind {
+        let (start, old) = plist_string(text, "CFBundleShortVersionString")?;
+        let out = format!("{}{new}{}", &text[..start], &text[start + old.len()..]);
+        let (start, old) = plist_string(&out, "CFBundleVersion")?;
+        return Some(format!(
+            "{}{code}{}",
+            &out[..start],
+            &out[start + old.len()..]
+        ));
+    }
     let (start, old) = quoted_after(text, key(kind))?;
     let mut out = format!("{}{new}{}", &text[..start], &text[start + old.len()..]);
     if let Kind::Gradle = kind {
@@ -238,5 +272,22 @@ mod tests {
             "    defaultConfig {\n        versionCode = 201\n        versionName = \"0.2.1\"\n    }\n"
         );
         assert_eq!(read(&out, Kind::Gradle).as_deref(), Some("0.2.1"));
+    }
+
+    #[test]
+    fn plist_gets_version_and_build_number() {
+        let text = "<dict>\n    <key>CFBundleShortVersionString</key>\n    <string>0.1.0</string>\n    <key>CFBundleVersion</key>\n    <string>100</string>\n</dict>\n";
+        assert_eq!(read(text, Kind::Plist).as_deref(), Some("0.1.0"));
+        let out = write(text, Kind::Plist, "0.2.1", 201).unwrap_or_default();
+        assert_eq!(
+            out,
+            text.replace("0.1.0", "0.2.1").replace(">100<", ">201<")
+        );
+    }
+
+    #[test]
+    fn plist_without_the_key_has_no_version() {
+        let text = "<dict>\n    <key>CFBundleName</key>\n    <string>Kastio</string>\n</dict>\n";
+        assert_eq!(read(text, Kind::Plist), None);
     }
 }
