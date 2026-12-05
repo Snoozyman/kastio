@@ -12,6 +12,8 @@
 //! never stalls capture.
 
 #[cfg(target_os = "linux")]
+mod kwin;
+#[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "macos")]
 mod macos;
@@ -265,6 +267,7 @@ pub async fn start(
     _device: &str,
     _bounds: (u32, u32),
     _fps: u32,
+    _extend_size: Option<(u32, u32)>,
 ) -> Result<Capture, CaptureError> {
     Err(CaptureError::Unsupported)
 }

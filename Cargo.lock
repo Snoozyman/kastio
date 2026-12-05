@@ -1862,6 +1862,8 @@ dependencies = [
  "tokio",
  "tokio-rustls",
  "tray-icon",
+ "wayland-client",
+ "wayland-protocols-plasma",
  "wgpu",
  "winit",
 ]

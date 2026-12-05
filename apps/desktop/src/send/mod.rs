@@ -349,6 +349,7 @@ async fn cast(args: Args) -> Result {
         &device.name,
         resolution.frame(),
         fps,
+        None,
     )
     .await
     .map_err(|e| e.to_string())?;

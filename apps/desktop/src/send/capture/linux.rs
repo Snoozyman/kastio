@@ -3,7 +3,8 @@
 //! Capture on Linux: the ScreenCast desktop portal hands over a PipeWire
 //! video stream, and sound comes one of two ways ([`Sound`]): a PipeWire
 //! output device named after the TV, made the default while the cast runs,
-//! or the monitor of whatever output is the default.
+//! or the monitor of whatever output is the default. A display of a chosen
+//! size (for an iPad) comes from KWin directly, without the portal.
 
 use std::os::fd::OwnedFd;
 use std::sync::mpsc::{SyncSender, TrySendError, sync_channel};
@@ -17,6 +18,7 @@ use pw::properties::properties;
 use pw::spa;
 
 use super::super::default_sink::DefaultSink;
+use super::kwin::VirtualOutput;
 use super::{
     AUDIO_CHANNELS, AUDIO_RATE, AudioChunk, Capture, CaptureError, PixelFormat, Screen,
     ScreenFrame, Sound, SoundSetup,
@@ -86,6 +88,9 @@ const PORTAL_ANSWER: Duration = Duration::from_secs(2);
 /// settings, and removes it when the capture stops. `device` names the
 /// output device in sound settings. The portal sends the screen at its own
 /// size and rate, so `_bounds` and `_fps` are left to the encoder.
+///
+/// An `extend_size` asks for an added display of that size, which only KDE
+/// Plasma can make (without the portal); elsewhere the portal picks the size.
 pub async fn start(
     restore_token: Option<&str>,
     screen: Screen,
@@ -93,7 +98,17 @@ pub async fn start(
     device: &str,
     _bounds: (u32, u32),
     _fps: u32,
+    extend_size: Option<(u32, u32)>,
 ) -> Result<Capture, CaptureError> {
+    if let (Screen::Extend, Some(size)) = (screen, extend_size) {
+        if VirtualOutput::available() {
+            match start_sized(size, sound, device).await {
+                Ok(capture) => return Ok(capture),
+                Err(e) => log::warn!("cast: {e}; the portal adds the display instead"),
+            }
+        }
+        log::info!("cast: this desktop cannot add a display of a chosen size; the portal picks it");
+    }
     let proxy = Screencast::new().await?;
     let source = match screen {
         Screen::Mirror => SourceType::Monitor,
@@ -124,39 +139,22 @@ pub async fn start(
         .and_then(|(w, h)| Some((u32::try_from(w).ok()?, u32::try_from(h).ok()?)));
     let restore_token = streams.restore_token().map(str::to_owned);
     let fd = proxy.open_pipe_wire_remote(&session).await?;
-
-    let (video_tx, video) = sync_channel(VIDEO_QUEUE);
-    let (size_tx, negotiated) = std::sync::mpsc::channel();
-    let (audio_tx, audio) = sync_channel(AUDIO_QUEUE);
-    let (stop, stop_rx) = pw::channel::channel();
-    let (started_tx, started) = std::sync::mpsc::channel();
-    let description = format!("{device} (Kastio)");
-    let thread = std::thread::Builder::new()
-        .name("kastio-capture".into())
-        .spawn(move || {
-            let channels = Channels {
-                video: video_tx,
-                audio: audio_tx,
-                size: size_tx,
-            };
-            let sound = (sound, description.as_str());
-            let result = run_loop(fd, node, channels, sound, stop_rx, &started_tx);
-            if let Err(e) = result {
-                // The receiver only waits for the first message.
-                let _ = started_tx.send(Err(e));
-            }
-        })
-        .map_err(|e| CaptureError::PipeWire(e.to_string()))?;
-    match started.recv() {
-        Ok(Ok(())) => {}
-        Ok(Err(e)) => return Err(CaptureError::PipeWire(e)),
-        Err(_) => return Err(CaptureError::PipeWire("capture thread ended".into())),
-    }
+    let Started {
+        running,
+        video,
+        audio,
+        negotiated,
+    } = spawn_capture(
+        ScreenNode {
+            remote: Some(fd),
+            id: node,
+            size: None,
+        },
+        sound,
+        device,
+    )?;
     Ok(Capture {
-        _running: Box::new(Running {
-            stop,
-            thread: Some(thread),
-        }),
+        _running: Box::new(running),
         // Holds the session open until then. Dropping a session does not
         // close it; only the end of the process would, and with it a
         // display added for the cast.
@@ -172,6 +170,111 @@ pub async fn start(
     })
 }
 
+/// Adds a KWin display of `size` and captures it and the sound `sound`
+/// picks. The display goes when the capture stops.
+async fn start_sized(
+    size: (u32, u32),
+    sound: SoundSetup,
+    device: &str,
+) -> Result<Capture, CaptureError> {
+    let name = format!("{device} (Kastio)");
+    let output = tokio::task::spawn_blocking(move || VirtualOutput::create(&name, size.0, size.1))
+        .await
+        .map_err(|e| CaptureError::PipeWire(e.to_string()))?
+        .map_err(CaptureError::PipeWire)?;
+    let Started {
+        running,
+        video,
+        audio,
+        negotiated,
+    } = spawn_capture(
+        ScreenNode {
+            remote: None,
+            id: output.node,
+            size: Some(size),
+        },
+        sound,
+        device,
+    )?;
+    Ok(Capture {
+        // A tuple drops in order: capture stops before the display goes.
+        _running: Box::new((running, output)),
+        close: None,
+        video: Some(video),
+        audio: Some(audio),
+        reported_size: Some(size),
+        negotiated,
+        restore_token: None,
+    })
+}
+
+/// The picture size asked for when the screen has no size of its own to
+/// offer. KWin resizes a display it added to the size the capture asks for
+/// (`ScreenCastStream::onStreamParamChanged`, KWin 6.8).
+const DEFAULT_SIZE: (u32, u32) = (1920, 1080);
+
+/// The PipeWire node that carries the screen.
+struct ScreenNode {
+    /// The portal's PipeWire remote; `None` is the user's own PipeWire.
+    remote: Option<OwnedFd>,
+    id: u32,
+    /// The picture size to ask for; KWin gives a display it added this size.
+    size: Option<(u32, u32)>,
+}
+
+/// A capture thread that runs, and what it sends.
+struct Started {
+    running: Running,
+    video: std::sync::mpsc::Receiver<ScreenFrame>,
+    audio: std::sync::mpsc::Receiver<AudioChunk>,
+    negotiated: std::sync::mpsc::Receiver<(u32, u32)>,
+}
+
+/// Starts the PipeWire loop for `screen` and the sound `sound` picks, and
+/// waits until it runs.
+fn spawn_capture(
+    screen: ScreenNode,
+    sound: SoundSetup,
+    device: &str,
+) -> Result<Started, CaptureError> {
+    let (video_tx, video) = sync_channel(VIDEO_QUEUE);
+    let (size_tx, negotiated) = std::sync::mpsc::channel();
+    let (audio_tx, audio) = sync_channel(AUDIO_QUEUE);
+    let (stop, stop_rx) = pw::channel::channel();
+    let (started_tx, started) = std::sync::mpsc::channel();
+    let description = format!("{device} (Kastio)");
+    let thread = std::thread::Builder::new()
+        .name("kastio-capture".into())
+        .spawn(move || {
+            let channels = Channels {
+                video: video_tx,
+                audio: audio_tx,
+                size: size_tx,
+            };
+            let sound = (sound, description.as_str());
+            let result = run_loop(screen, channels, sound, stop_rx, &started_tx);
+            if let Err(e) = result {
+                // The receiver only waits for the first message.
+                let _ = started_tx.send(Err(e));
+            }
+        })
+        .map_err(|e| CaptureError::PipeWire(e.to_string()))?;
+    let running = Running {
+        stop,
+        thread: Some(thread),
+    };
+    match started.recv() {
+        Ok(Ok(())) => Ok(Started {
+            running,
+            video,
+            audio,
+            negotiated,
+        }),
+        Ok(Err(e)) => Err(CaptureError::PipeWire(e)),
+        Err(_) => Err(CaptureError::PipeWire("capture thread ended".into())),
+    }
+}
+
 fn serialize(object: spa::pod::Object) -> Result<Vec<u8>, String> {
     spa::pod::serialize::PodSerializer::serialize(
         std::io::Cursor::new(Vec::new()),
@@ -182,7 +285,7 @@ fn serialize(object: spa::pod::Object) -> Result<Vec<u8>, String> {
 }
 
 /// The video formats this sender converts from.
-fn video_format_pod() -> Result<Vec<u8>, String> {
+fn video_format_pod(preferred: (u32, u32)) -> Result<Vec<u8>, String> {
     serialize(spa::pod::object!(
         spa::utils::SpaTypes::ObjectParamFormat,
         spa::param::ParamType::EnumFormat,
@@ -205,8 +308,8 @@ fn video_format_pod() -> Result<Vec<u8>, String> {
             Range,
             Rectangle,
             spa::utils::Rectangle {
-                width: 1920,
-                height: 1080
+                width: preferred.0,
+                height: preferred.1
             },
             spa::utils::Rectangle {
                 width: 1,
@@ -318,8 +421,7 @@ fn sound_flags(sound: Sound) -> pw::stream::StreamFlags {
 }
 
 fn run_loop(
-    fd: OwnedFd,
-    node: u32,
+    source: ScreenNode,
     channels: Channels,
     (
         SoundSetup {
@@ -335,7 +437,11 @@ fn run_loop(
     pw::init();
     let mainloop = pw::main_loop::MainLoopRc::new(None).map_err(text)?;
     let context = pw::context::ContextRc::new(&mainloop, None).map_err(text)?;
-    let screen_core = context.connect_fd_rc(fd, None).map_err(text)?;
+    let screen_core = match source.remote {
+        Some(fd) => context.connect_fd_rc(fd, None),
+        None => context.connect_rc(None),
+    }
+    .map_err(text)?;
     let sound_core = context.connect_rc(None).map_err(text)?;
 
     let quit = mainloop.clone();
@@ -406,12 +512,12 @@ fn run_loop(
         })
         .register()
         .map_err(text)?;
-    let video_pod = video_format_pod()?;
+    let video_pod = video_format_pod(source.size.unwrap_or(DEFAULT_SIZE))?;
     let mut video_params = [Pod::from_bytes(&video_pod).ok_or("the video format does not parse")?];
     screen
         .connect(
             spa::utils::Direction::Input,
-            Some(node),
+            Some(source.id),
             pw::stream::StreamFlags::AUTOCONNECT | pw::stream::StreamFlags::MAP_BUFFERS,
             &mut video_params,
         )
@@ -511,6 +617,34 @@ mod tests {
             .count()
     }
 
+    /// Needs a KDE Plasma session and `kscreen-doctor`. A sized extend adds a
+    /// display of that size without the portal, and stopping removes it.
+    #[test]
+    #[ignore = "needs a KDE Plasma session"]
+    fn sized_extend_adds_a_display_of_that_size() {
+        let runtime = tokio::runtime::Runtime::new().expect("runtime");
+        let _entered = runtime.enter();
+        let before = virtual_outputs();
+        let sound = SoundSetup {
+            sound: Sound::Mirror,
+            move_playing: false,
+        };
+        let size = Some((1440, 1080));
+        let starting = start(None, Screen::Extend, sound, "test", (1920, 1080), 30, size);
+        let mut capture = runtime.block_on(starting).expect("capture");
+        assert_eq!(virtual_outputs(), before + 1, "no display was added");
+        assert_eq!(capture.screen_size(Duration::from_secs(5)), size);
+        let frames = capture.take_video().expect("video");
+        assert!(
+            frames.recv_timeout(Duration::from_secs(5)).is_ok(),
+            "the display sent no picture"
+        );
+        drop(frames);
+        runtime.block_on(capture.close());
+        std::thread::sleep(Duration::from_secs(1));
+        assert_eq!(virtual_outputs(), before, "the display stayed");
+    }
+
     /// Needs a KDE Plasma session and `kscreen-doctor`; the portal may ask
     /// once. Extending adds a display that the display settings list and
     /// that sends pictures, and stopping removes it.
@@ -524,7 +658,7 @@ mod tests {
             sound: Sound::Mirror,
             move_playing: false,
         };
-        let starting = start(None, Screen::Extend, sound, "test", (1920, 1080), 30);
+        let starting = start(None, Screen::Extend, sound, "test", (1920, 1080), 30, None);
         let mut capture = runtime.block_on(starting).expect("capture");
         assert_eq!(virtual_outputs(), before + 1, "no display was added");
         let frames = capture.take_video().expect("video");
@@ -547,6 +681,7 @@ mod tests {
             "test",
             (1920, 1080),
             30,
+            None,
         );
         let again = runtime.block_on(starting).expect("restored capture");
         assert_eq!(virtual_outputs(), before + 1, "no display on restore");
@@ -784,7 +919,7 @@ mod tests {
 
     #[test]
     fn video_format_pod_parses() {
-        let pod = video_format_pod().expect("serialize");
+        let pod = video_format_pod(DEFAULT_SIZE).expect("serialize");
         assert!(Pod::from_bytes(&pod).is_some());
     }
 

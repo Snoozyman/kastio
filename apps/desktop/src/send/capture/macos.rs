@@ -149,6 +149,7 @@ pub async fn start(
     _device: &str,
     bounds: (u32, u32),
     fps: u32,
+    _extend_size: Option<(u32, u32)>,
 ) -> Result<Capture, CaptureError> {
     // macOS has no public way to add a display.
     if screen == Screen::Extend {
