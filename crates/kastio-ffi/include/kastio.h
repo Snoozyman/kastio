@@ -132,7 +132,8 @@ typedef struct {
    */
   const char *session_id;
   /**
-   * Source only; 0 picks a free port.
+   * The port a listener binds (`kastio_source_listen`, `kastio_sink_listen`);
+   * 0 picks a free one.
    */
   uint16_t listen_port;
   /**
@@ -332,6 +333,21 @@ kastio_status kastio_sink_connect(const char *uri,
                                   const kastio_config *cfg,
                                   const kastio_callbacks *cb,
                                   kastio_session **out);
+
+/**
+ * Sink: listens for a source on `cfg->listen_port` and returns at once with
+ * the session in `out`; the source dials it. For receivers that only a port
+ * forward can reach (an iPad over USB), set `loopback_only` so the port is
+ * bound to 127.0.0.1 alone. The bound port is in `kastio_get_stats`.
+ *
+ * # Safety
+ *
+ * As for `kastio_source_listen`.
+ */
+kastio_status kastio_sink_listen(const kastio_config *cfg,
+                                 const kastio_callbacks *cb,
+                                 bool loopback_only,
+                                 kastio_session **out);
 
 /**
  * Sink: decoders are set up for `select_id` (from `on_select`).

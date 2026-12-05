@@ -149,6 +149,17 @@ int main(void) {
     kastio_free(source);
     kastio_free(sink);
     kastio_free(NULL);
+
+    /* A listening sink, as an iPad behind a USB port forward. */
+    side lsn = {PTHREAD_MUTEX_INITIALIZER, PTHREAD_COND_INITIALIZER, 0, 0, 0, 0};
+    kastio_callbacks lsn_cb = callbacks(&lsn);
+    kastio_session *listening = NULL;
+    CHECK(kastio_sink_listen(&cfg, &lsn_cb, true, &listening) == KASTIO_OK);
+    memset(&st, 0, sizeof st);
+    st.struct_size = sizeof st;
+    CHECK(kastio_get_stats(listening, &st) == KASTIO_OK);
+    CHECK(st.bound_port != 0);
+    kastio_free(listening);
     puts("kastio C smoke test passed");
     return 0;
 }

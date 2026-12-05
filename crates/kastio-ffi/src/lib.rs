@@ -23,6 +23,7 @@ mod convert;
 mod error;
 
 use std::ffi::{c_char, c_void};
+use std::net::{Ipv4Addr, SocketAddr};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::mpsc;
 use std::thread::{self, JoinHandle, ThreadId};
@@ -121,7 +122,8 @@ pub struct kastio_config {
     pub token: *const u8,
     /// 32 lowercase hex characters.
     pub session_id: *const c_char,
-    /// Source only; 0 picks a free port.
+    /// The port a listener binds (`kastio_source_listen`, `kastio_sink_listen`);
+    /// 0 picks a free one.
     pub listen_port: u16,
     /// Bits per second; 0 means 6000000.
     pub start_bitrate: u32,
@@ -288,6 +290,48 @@ pub unsafe extern "C" fn kastio_sink_connect(
         };
         let started = start(callbacks, move |rt| {
             rt.block_on(kastio_transport::connect(&uri, config))
+        });
+        // SAFETY: out was checked to be non-null in prepare.
+        unsafe { finish(started, out) }
+    })
+}
+
+/// Sink: listens for a source on `cfg->listen_port` and returns at once with
+/// the session in `out`; the source dials it. For receivers that only a port
+/// forward can reach (an iPad over USB), set `loopback_only` so the port is
+/// bound to 127.0.0.1 alone. The bound port is in `kastio_get_stats`.
+///
+/// # Safety
+///
+/// As for `kastio_source_listen`.
+// SAFETY: unique kastio_ prefix, see kastio_abi_version.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn kastio_sink_listen(
+    cfg: *const kastio_config,
+    cb: *const kastio_callbacks,
+    loopback_only: bool,
+    out: *mut *mut kastio_session,
+) -> kastio_status {
+    guard(|| {
+        // SAFETY: the caller guarantees cfg, cb and out as documented.
+        let (config, port, callbacks) = match unsafe { prepare(cfg, cb, out) } {
+            Ok(v) => v,
+            Err(status) => return status,
+        };
+        let config = match session_config(&config, kastio_proto::Role::Sink) {
+            Ok(c) => c,
+            Err(status) => return status,
+        };
+        let ip = if loopback_only {
+            Ipv4Addr::LOCALHOST
+        } else {
+            Ipv4Addr::UNSPECIFIED
+        };
+        let started = start(callbacks, move |rt| {
+            rt.block_on(kastio_transport::listen_on(
+                config,
+                SocketAddr::from((ip, port)),
+            ))
         });
         // SAFETY: out was checked to be non-null in prepare.
         unsafe { finish(started, out) }

@@ -420,3 +420,42 @@ fn reselect_should_refuse_bad_json() {
     let status = unsafe { kastio_source_reselect(pair.source, caps.as_ptr()) };
     assert_eq!(status, KASTIO_ERR_INVALID_ARG);
 }
+
+/// A source config for dialing a listening sink from Rust, the way the
+/// desktop app reaches an iPad over USB.
+fn rust_source_config() -> kastio_proto::Config {
+    let src = strings(1);
+    session_config(&config(&src), kastio_proto::Role::Source).unwrap()
+}
+
+#[test]
+fn listening_sink_should_get_select_from_dialing_source() {
+    let rec = Recorder::default();
+    let snk = strings(1);
+    let mut sink = null_mut();
+    // SAFETY: all pointers are valid for the call.
+    let status =
+        unsafe { kastio_sink_listen(&config(&snk), &callbacks(&rec), true, &raw mut sink) };
+    assert_eq!(status, KASTIO_OK, "{}", last_error());
+    let port = stats(sink).bound_port;
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let uri = format!("cast://127.0.0.1:{port}?b=ws&s={SESSION_ID}");
+    let (_source, _events) = rt
+        .block_on(kastio_transport::connect(&uri, rust_source_config()))
+        .unwrap();
+    // The source's session runs on `rt`; drive it until the select arrives.
+    rt.block_on(async {
+        for _ in 0..500 {
+            if !rec.log.lock().unwrap().selects.is_empty() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    });
+    // SAFETY: sink is a live session.
+    unsafe { kastio_free(sink) };
+    assert!(!rec.log.lock().unwrap().selects.is_empty());
+}
