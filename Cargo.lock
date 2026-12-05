@@ -1837,7 +1837,7 @@ dependencies = [
 
 [[package]]
 name = "kastio-desktop"
-version = "0.1.2"
+version = "0.2.0"
 dependencies = [
  "ashpd",
  "bytemuck",
@@ -1990,7 +1990,7 @@ dependencies = [
 
 [[package]]
 name = "kastio-webos-native-receiver"
-version = "0.1.2"
+version = "0.2.0"
 dependencies = [
  "kastio-media",
  "kastio-proto",

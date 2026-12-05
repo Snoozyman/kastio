@@ -2,7 +2,7 @@
 [package]
 name = "kastio-desktop"
 description = "Kastio for the desktop: receives a cast from the phone in a window and casts the screen to a TV"
-version = "0.1.2"
+version = "0.2.0"
 edition.workspace = true
 rust-version.workspace = true
 license = "GPL-3.0-or-later"

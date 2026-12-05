@@ -1,6 +1,6 @@
 {
   "id": "app.kastio.receiver",
-  "version": "0.1.2",
+  "version": "0.2.0",
   "vendor": "Kastio",
   "type": "web",
   "main": "index.html",

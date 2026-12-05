@@ -2,7 +2,7 @@
 [package]
 name = "kastio-webos-native-receiver"
 description = "Native low-latency Kastio receiver for LG webOS TVs (NDL DirectMedia)"
-version = "0.1.2"
+version = "0.2.0"
 edition.workspace = true
 rust-version.workspace = true
 license = "GPL-3.0-or-later"
