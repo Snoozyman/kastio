@@ -144,4 +144,4 @@ cargo xtask vectors    regenerate golden vectors (requires an approved spec chan
 
 ## Out of scope until after the MVP
 
-QUIC and raw TCP bindings, session resume, payload encryption, WebCodecs playback, Opus, HEVC, mid-session renegotiation, Apple and desktop packages, freezing the C ABI, LG Content Store release. Do not start on these without being asked.
+QUIC and raw TCP bindings, session resume, payload encryption, WebCodecs playback, Opus, HEVC, mid-session renegotiation, Apple and desktop packages beyond those `cargo xtask` builds today (the iPad `.ipa` ships unsigned since 2026-12-05), freezing the C ABI, LG Content Store release. Do not start on these without being asked.

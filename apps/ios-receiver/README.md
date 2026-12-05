@@ -18,8 +18,10 @@ This builds `kastio-ffi` as a static library for `aarch64-apple-ios` and then th
 
 ## Install
 
+From a release: download `Kastio-<version>-ipad.ipa`. It is unsigned; the tool that installs it signs it with your Apple ID (xtool, as below, or AltStore or Sideloadly). Built here: `dist/ios/Kastio.ipa`.
+
 1. Pair once: `idevicepair pair`, tap Trust on the iPad; `idevice_id -l` then prints its UDID.
-2. `xtool install --usb dist/ios/Kastio.ipa` from the repository root, then tap the Kastio icon. If it fails with a 409 "no current IOS devices", retry once: Apple registers the device a moment late (xtool issues #308, #339).
+2. `xtool install --usb Kastio-<version>-ipad.ipa` (or `dist/ios/Kastio.ipa`), then tap the Kastio icon. If it fails with a 409 "no current IOS devices", retry once: Apple registers the device a moment late (xtool issues #308, #339).
 3. First install only: trust the developer under **Settings → General → Profiles & Device Management**.
 
 The iPad shows "Kastio, Waiting for the computer". A tap shows or hides the status line at the bottom left.
