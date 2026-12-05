@@ -109,6 +109,18 @@ The Linux sender can cast a new display instead of mirroring a screen: the TV be
 - **Choice:** the settings window's Screen choice and `kastio cast --screen mirror|extend`, remembered in `sender.json` with a portal restore token of its own. Mirroring stays the default.
 - **Ending:** the cast closes the portal session explicitly (`Capture::close`); dropping an ashpd session does not close it, and the display would stay until the process ends.
 
+### Scope change: iPad receiver over USB (approved 2026-12-05)
+
+The desktop sender extends the Linux desktop to an iPad over the USB cable, the way the `ipad-screen` prototype does with JPEG frames, but through the Kastio protocol with H.264 and sound. The first device is an iPad Air 1 (A7, iOS 12.5.8), sideloaded with xtool.
+
+- **Connection:** usbmuxd lets only the computer open connections to the iPad, so the iPad is the sink and listens, bound to loopback (usbmuxd forwards arrive there), and the desktop source dials it through `iproxy`. The spec already lets either role listen. The transport gains `listen_on` (a bind address); the C ABI gains `kastio_sink_listen` (decided 2026-12-05).
+- **Trust:** the usbmux pairing (`idevicepair`) is the trust; no code or QR is shown (decided 2026-12-05). How the token and session id reach the iPad is open; see the risks below.
+- **iPad app:** `apps/ios-receiver` (GPL-3.0-or-later, sideloaded, not distributed through the App Store), Swift for iOS 12.2, `kastio-ffi` linked as a static library for `aarch64-apple-ios` (Rust's floor there is iOS 10.0). H.264 through VideoToolbox (`VTDecompressionSession` to `AVSampleBufferDisplayLayer`), AAC through AudioToolbox. Built on the Mac with xtool; a free Apple ID's profile lasts 7 days.
+- **Desktop:** a third device kind beside `LgTv` and `KastioSink`, listed from `idevice_id -l`, reached through `iproxy`.
+- **Display size:** on KDE, a virtual output of a chosen size through `zkde_screencast_unstable_v1` (from the prototype), so the 4:3 iPad is filled; elsewhere the portal's virtual source at the size the compositor picks (decided 2026-12-05). Whether the A7 decodes 2048x1536 H.264 is to be verified; 1080p is the fallback.
+- **Phases:** I1 transport and C ABI (gate: `cargo xtask check`, a dialing source streams to a listening sink); I2 hardware spike (the static library loads in the prototype app on the iPad and `iproxy` reaches a loopback listener); I3 iPad receiver; I4 desktop USB device and the sized KDE output.
+- **Gate:** with the iPad plugged in and paired, `kastio cast` to it on KDE Wayland adds a display the iPad's shape; windows dragged onto it play on the iPad with sound, and the latency the iPad reports holds flat for 10 minutes.
+
 ### Android app
 
 The app has two surfaces and nothing else: a tile in the Quick Settings panel, where the built-in cast button lives, and one settings screen.
