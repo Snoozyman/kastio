@@ -11,10 +11,10 @@ The first device is an iPad Air 1 (iOS 12.5.8), so the app targets iOS 12.2 and 
 On Linux or a Mac, with xtool set up (`xtool setup`; a free Apple ID works, and its profile lasts 7 days):
 
 ```bash
-cargo xtask ios          # dist/ios/Kastio.ipa, a release build
+cargo xtask ios          # dist/ios/Kastio.ipa (a debug build; see xtask/src/ios.rs)
 ```
 
-This builds `kastio-ffi` as a static library for `aarch64-apple-ios` and then the app with `xtool dev build --configuration release --ipa`.
+This builds `kastio-ffi` as a static library for `aarch64-apple-ios` and then the app with `xtool dev build --ipa`.
 
 ## Install
 

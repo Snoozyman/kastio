@@ -5,8 +5,13 @@
 //!
 //! The Rust core is built as a static library for `aarch64-apple-ios` (only
 //! the static library: linking a `cdylib` would need Apple's linker), then
-//! `xtool dev build --configuration release --ipa` builds `apps/ios-receiver`
-//! against it. Install it with `xtool install dist/ios/Kastio.ipa`.
+//! `xtool dev build --ipa` builds `apps/ios-receiver` against it. Install it
+//! with `xtool install dist/ios/Kastio.ipa`.
+//!
+//! The app is a debug build on purpose: an optimised build inlines calls into
+//! newer Swift runtime entry points (a `SetAlgebra` initialiser behind
+//! `DispatchQueue(label:)`) that iOS 12's runtime lacks, and crashes at launch
+//! on the iPad Air 1 (2026-12-05).
 
 use std::env;
 use std::fs;
@@ -43,7 +48,7 @@ pub fn ios() -> Result {
 
     let app = root().join("apps/ios-receiver");
     run(Command::new("xtool")
-        .args(["dev", "build", "--configuration", "release", "--ipa"])
+        .args(["dev", "build", "--ipa"])
         .current_dir(&app))?;
     let dist = root().join("dist/ios");
     fs::create_dir_all(&dist)?;
