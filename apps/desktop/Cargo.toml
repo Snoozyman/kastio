@@ -34,10 +34,17 @@ egui = { version = "=0.37.0", default-features = false }
 egui-wgpu = { version = "=0.37.0", default-features = false }
 egui-winit = { version = "=0.37.0", default-features = false, features = ["wayland", "x11"] }
 thiserror = "2"
-rustix = { version = "1.1", default-features = false, features = ["std", "process", "system"] }
 # The update check: HTTPS to GitHub, trusting the system's certificates.
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
 rustls-native-certs = "0.8"
+
+# Stopping a cast with SIGTERM, and the host name (send/stop.rs, app.rs).
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1.1", default-features = false, features = ["std", "process", "system"] }
+
+# A cast started by the app on Windows ends when its stdin closes (send/stop.rs).
+[target.'cfg(windows)'.dependencies]
+tokio = { version = "1.54", features = ["io-std"] }
 
 # Screen and sound capture, and the tray, through the Linux desktop.
 [target.'cfg(target_os = "linux")'.dependencies]

@@ -17,6 +17,7 @@ use tokio::process::Command;
 
 use crate::ipc::{self, LevelName, PlayerEvent};
 use crate::send::saved::Saved;
+use crate::send::stop;
 use crate::tray::{self, Action, Target, Tray};
 use crate::update;
 
@@ -28,19 +29,27 @@ const UPDATE_TICK: Duration = Duration::from_secs(60 * 60);
 fn host_name() -> String {
     std::fs::read_to_string("/etc/hostname")
         .ok()
-        // macOS has no /etc/hostname; its node name ends in ".local".
-        .or_else(|| {
-            let node = rustix::system::uname()
-                .nodename()
-                .to_string_lossy()
-                .into_owned();
-            Some(node.trim_end_matches(".local").to_owned())
-        })
+        .or_else(node_name)
         .or_else(|| std::env::var("HOSTNAME").ok())
         .or_else(|| std::env::var("COMPUTERNAME").ok())
         .map(|h| h.trim().to_owned())
         .filter(|h| !h.is_empty())
         .unwrap_or_else(|| "desktop".into())
+}
+
+/// The Unix node name, for macOS, which has no /etc/hostname; its node name
+/// ends in ".local". Windows falls through to `COMPUTERNAME`.
+fn node_name() -> Option<String> {
+    #[cfg(unix)]
+    {
+        let node = rustix::system::uname()
+            .nodename()
+            .to_string_lossy()
+            .into_owned();
+        Some(node.trim_end_matches(".local").to_owned())
+    }
+    #[cfg(not(unix))]
+    None
 }
 
 enum Next {
@@ -201,7 +210,8 @@ fn check_for_update(found: &tokio::sync::mpsc::UnboundedSender<update::Version>)
 }
 
 /// Runs `kastio cast --tv ID` and follows it until it exits. End cast and
-/// Quit send SIGTERM, so it says bye and switches the TV back.
+/// Quit ask it to stop ([`stop::request`]), so it says bye and switches the
+/// TV back.
 async fn cast_screen(
     id: &str,
     tray: Option<&Tray>,
@@ -212,34 +222,22 @@ async fn cast_screen(
         t.set_casting(true);
     }
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    let mut child = Command::new(exe)
-        .args(["cast", "--tv", id])
-        .stdin(Stdio::null())
-        .kill_on_drop(true)
-        .spawn()
-        .map_err(|e| e.to_string())?;
-    let terminate = |child: &tokio::process::Child| {
-        let pid = child
-            .id()
-            .and_then(|pid| i32::try_from(pid).ok())
-            .and_then(rustix::process::Pid::from_raw);
-        if let Some(pid) = pid {
-            // It may just have exited on its own.
-            let _ = rustix::process::kill_process(pid, rustix::process::Signal::TERM);
-        }
-    };
+    let mut command = Command::new(exe);
+    command.args(["cast", "--tv", id]).kill_on_drop(true);
+    stop::prepare(&mut command);
+    let mut child = command.spawn().map_err(|e| e.to_string())?;
     let mut next = Next::Wait;
     let status = loop {
         tokio::select! {
             status = child.wait() => break status.map_err(|e| e.to_string())?,
             _ = tokio::signal::ctrl_c(), if matches!(next, Next::Wait) => {
-                terminate(&child);
+                stop::request(&mut child);
                 next = Next::Quit;
             }
             _ = poll.tick() => match settle(tray, tray.and_then(Tray::poll)) {
-                Some(Action::EndCast) => terminate(&child),
+                Some(Action::EndCast) => stop::request(&mut child),
                 Some(Action::Quit) => {
-                    terminate(&child);
+                    stop::request(&mut child);
                     next = Next::Quit;
                 }
                 Some(_) | None => {}
