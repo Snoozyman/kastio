@@ -1,21 +1,32 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
-<!-- Placeholder; the Kastio icon is reserved (TRADEMARKS.md). -->
+<!-- The Kastio glyph (apps/assets/icon.svg), shrunk a little to stay inside the
+     adaptive icon's safe zone. Reserved (TRADEMARKS.md). -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
     <group
-        android:scaleX="2"
-        android:scaleY="2"
-        android:translateX="30"
-        android:translateY="30">
+        android:pivotX="54"
+        android:pivotY="54"
+        android:scaleX="0.9"
+        android:scaleY="0.9">
         <path
             android:fillColor="#FFFFFFFF"
-            android:pathData="M3,5h18v11h-6v-2h4V7H5v7h4v2H3z" />
+            android:pathData="M36,30a5,5 0,0 1,5 5v38a5,5 0,0 1,-10 0v-38a5,5 0,0 1,5 -5z" />
         <path
             android:fillColor="#FFFFFFFF"
-            android:pathData="M12,10l4,4h-3v5h-2v-5H8z" />
+            android:pathData="M45,49a5,5 0,1 1,0 10a5,5 0,1 1,0 -10z" />
+        <path
+            android:strokeColor="#FFFFFFFF"
+            android:strokeWidth="9"
+            android:strokeLineCap="round"
+            android:pathData="M52.5,44.4A14,14 0,0 1,52.5 63.6" />
+        <path
+            android:strokeColor="#FFFFFFFF"
+            android:strokeWidth="9"
+            android:strokeLineCap="round"
+            android:pathData="M60.9,35.3A27,27 0,0 1,60.9 72.7" />
     </group>
 </vector>

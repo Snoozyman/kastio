@@ -1,7 +1,7 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Renders the TV receivers' icons and info screen, the desktop tray
-# icons and the macOS app icon, from the SVGs here.
+# icons, the macOS app icon and the iPad app icon, from the SVGs here.
 # Needs rsvg-convert (librsvg) and ImageMagick. Run after editing an SVG and
 # commit the outputs.
 set -eu
@@ -25,3 +25,7 @@ magick "$tmp/tray.png" -depth 8 RGBA:"$apps/desktop/assets/tray-64.rgba"
 rsvg-convert -w 44 -h 44 "$here/tray-template.svg" -o "$tmp/template.png"
 magick "$tmp/template.png" -depth 8 RGBA:"$apps/desktop/assets/tray-template-44.rgba"
 rsvg-convert -w 1024 -h 1024 "$here/icon-macos.svg" -o "$apps/desktop/macos/AppIcon.png"
+# The iPad receiver's icon: 1024 px with no transparency, as iOS wants; iOS
+# rounds the corners itself.
+rsvg-convert -w 1024 -h 1024 "$here/icon.svg" -o "$tmp/ios.png"
+magick "$tmp/ios.png" -background "#22C1AC" -alpha remove -alpha off "$apps/ios-receiver/AppIcon.png"

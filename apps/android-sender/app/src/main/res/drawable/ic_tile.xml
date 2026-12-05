@@ -1,15 +1,29 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
-<!-- A screen with an arrow leaving it: phone to TV. -->
+<!-- The Kastio glyph (apps/assets/icon.svg): a K whose arms are two waves. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp"
     android:height="24dp"
-    android:viewportWidth="24"
-    android:viewportHeight="24">
-    <path
-        android:fillColor="#FFFFFFFF"
-        android:pathData="M3,5h18v11h-6v-2h4V7H5v7h4v2H3z" />
-    <path
-        android:fillColor="#FFFFFFFF"
-        android:pathData="M12,10l4,4h-3v5h-2v-5H8z" />
+    android:viewportWidth="52"
+    android:viewportHeight="52">
+    <group
+        android:translateX="-28"
+        android:translateY="-28">
+        <path
+            android:fillColor="#FFFFFFFF"
+            android:pathData="M36,30a5,5 0,0 1,5 5v38a5,5 0,0 1,-10 0v-38a5,5 0,0 1,5 -5z" />
+        <path
+            android:fillColor="#FFFFFFFF"
+            android:pathData="M45,49a5,5 0,1 1,0 10a5,5 0,1 1,0 -10z" />
+        <path
+            android:strokeColor="#FFFFFFFF"
+            android:strokeWidth="9"
+            android:strokeLineCap="round"
+            android:pathData="M52.5,44.4A14,14 0,0 1,52.5 63.6" />
+        <path
+            android:strokeColor="#FFFFFFFF"
+            android:strokeWidth="9"
+            android:strokeLineCap="round"
+            android:pathData="M60.9,35.3A27,27 0,0 1,60.9 72.7" />
+    </group>
 </vector>

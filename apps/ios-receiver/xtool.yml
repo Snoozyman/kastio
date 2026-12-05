@@ -1,3 +1,4 @@
 version: 1
 bundleID: app.kastio.ipad
 infoPath: Info.plist
+iconPath: AppIcon.png
