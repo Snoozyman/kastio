@@ -15,6 +15,9 @@ final class PlayerViewController: UIViewController, ReceiverDelegate {
     private static let skipLateMicros: UInt64 = 150_000
     /// No frame is held longer than this, whatever its timestamp says.
     private static let maxWaitMicros: UInt64 = 1_000_000
+    /// The most the audio clock may differ from the schedule and still be
+    /// followed; the spec's threshold for showing a late picture at once.
+    private static let clockTrustMicros: Int64 = 40_000
 
     private let receiver = Receiver()
     private let video = VideoRenderer()
@@ -30,6 +33,14 @@ final class PlayerViewController: UIViewController, ReceiverDelegate {
     private var pictures = 0
     private var skipped = 0
     private var bytes = 0
+    // Where the latency goes, over the last second (on `media`): the worst
+    // time a picture took to arrive since capture, how far the sound runs
+    // from its schedule (negative holds pictures back), and the average
+    // wait for the sound clock.
+    private var transitMaxMicros: Int64 = 0
+    private var audioOffsetSum: Int64 = 0
+    private var audioOffsetCount: Int64 = 0
+    private var heldSum: UInt64 = 0
 
     // On main.
     private let status = UILabel()
@@ -112,10 +123,17 @@ final class PlayerViewController: UIViewController, ReceiverDelegate {
         let snapshot: (latency: UInt64, buffer: UInt64, text: String) = media.sync {
             let backlog = audio.backlogMicros
             let latency = targetDelayMicros + max(videoLateMicros, audioLateMicros) + backlog
+            let offset = audioOffsetCount > 0 ? audioOffsetSum / audioOffsetCount / 1000 : 0
+            let held = pictures > 0 ? heldSum / UInt64(pictures) / 1000 : 0
             let text = "\(pictures) fps · \(bytes * 8 / 1000) kbit/s · \(latency / 1000) ms"
-                + " · \(skipped) skipped\nvideo: \(video.status)\naudio: \(audio.status)"
+                + " · \(skipped) skipped\narrive \(transitMaxMicros / 1000) ms · sound \(offset) ms"
+                + " · held \(held) ms\nvideo: \(video.status)\naudio: \(audio.status)"
             pictures = 0
             bytes = 0
+            transitMaxMicros = 0
+            audioOffsetSum = 0
+            audioOffsetCount = 0
+            heldSum = 0
             return (latency, backlog + audio.prerollMicros, text)
         }
         if streaming {
@@ -215,7 +233,7 @@ final class PlayerViewController: UIViewController, ReceiverDelegate {
         media.asyncAfter(deadline: .now() + .microseconds(Int(min(wait, Self.maxWaitMicros)))) {
             let done = monotonicMicros()
             self.audioLateMicros = release > 0 && done > release ? done - release : 0
-            self.audio.enqueue(frame.data, pts: frame.ptsMicros)
+            self.audio.enqueue(frame.data, pts: frame.ptsMicros, heardAt: frame.renderAtMicros)
         }
     }
 
@@ -223,7 +241,26 @@ final class PlayerViewController: UIViewController, ReceiverDelegate {
     private func scheduleVideo(_ frame: Frame) {
         var wait: UInt64 = 0
         var late: UInt64 = 0
-        if let heard = audio.heardPts() {
+        let arrived = monotonicMicros()
+        if frame.renderAtMicros > 0 {
+            // render_at is the capture time on this clock plus the target delay.
+            let captured = Int64(frame.renderAtMicros) - Int64(targetDelayMicros)
+            transitMaxMicros = max(transitMaxMicros, Int64(arrived) - captured)
+        }
+        var heard = audio.heardPts()
+        if let clock = heard, frame.renderAtMicros > 0 {
+            // The pts the sound should be at now, by the schedule.
+            let due = Int64(frame.ptsMicros) - (Int64(frame.renderAtMicros) - Int64(arrived))
+            let offset = Int64(clock) - due
+            audioOffsetSum += offset
+            audioOffsetCount += 1
+            // The sound is released on the same schedule, so a clock far from it
+            // is wrong; pictures then follow the schedule rather than wait.
+            if abs(offset) > Self.clockTrustMicros {
+                heard = nil
+            }
+        }
+        if let heard = heard {
             if frame.ptsMicros > heard {
                 wait = frame.ptsMicros - heard
             } else {
@@ -247,6 +284,7 @@ final class PlayerViewController: UIViewController, ReceiverDelegate {
             DispatchTime.now() + .microseconds(Int(min(wait, Self.maxWaitMicros))),
             lastVideoDeadline
         )
+        heldSum += min(wait, Self.maxWaitMicros)
         lastVideoDeadline = deadline
         media.asyncAfter(deadline: deadline) {
             self.videoLateMicros = late

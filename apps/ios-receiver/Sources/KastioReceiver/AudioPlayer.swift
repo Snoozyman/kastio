@@ -17,6 +17,9 @@ final class AudioPlayer {
     static let maxPackets = prerollPackets * 2
 
     private var queue: AudioQueueRef?
+    /// Reports when the queue's clock skipped, as it does when it runs dry.
+    private var timeline: AudioQueueTimelineRef?
+    private var lostClock = false
     private var started = false
     private var rate = 48_000.0
     private var packetMicros: UInt64 = 21_333
@@ -97,10 +100,14 @@ final class AudioPlayer {
         }, user, nil, nil, 0, &out)
         note(status == noErr ? "open" : "open failed \(status)")
         queue = status == noErr ? out : nil
+        if let queue = queue {
+            AudioQueueCreateTimeline(queue, &timeline)
+        }
     }
 
-    /// One raw AAC packet (no ADTS header) with its timestamp.
-    func enqueue(_ packet: [UInt8], pts: UInt64) {
+    /// One raw AAC packet (no ADTS header) with its timestamp and the time,
+    /// on the monotonic clock, it is to be heard.
+    func enqueue(_ packet: [UInt8], pts: UInt64, heardAt: UInt64) {
         guard let queue = queue, !packet.isEmpty else { return }
         let backlog = queuedPackets
         if started && backlog >= Self.maxPackets {
@@ -135,21 +142,28 @@ final class AudioPlayer {
         lock.unlock()
 
         if !started {
-            if !anchored {
-                // The first packet queued is the first one heard.
-                anchorPts = pts
-                anchorSample = 0
-                anchored = true
-            }
-            if backlog + 1 >= Self.prerollPackets {
-                let status = AudioQueueStart(queue, nil)
-                started = status == noErr
-                note(started ? "playing" : "start failed \(status)")
-            }
-        } else if backlog == 0, let now = sampleTime() {
-            // The queue ran dry; this packet starts playing now.
+            // The first packet is heard at its render time: the queue starts
+            // then, holding what was released before it (the preroll). It
+            // used to start once the preroll was queued, too early, and then
+            // kept running dry.
             anchorPts = pts
+            anchorSample = 0
+            anchored = true
+            let status: OSStatus
+            if var start = hostTime(heardAt: heardAt) {
+                status = AudioQueueStart(queue, &start)
+            } else {
+                status = AudioQueueStart(queue, nil)
+            }
+            started = status == noErr
+            note(started ? "playing" : "start failed \(status)")
+        } else if backlog == 0 || lostClock, let now = sampleTime() {
+            // The queue ran dry, and its clock stood still meanwhile: what is
+            // queued plays from now, this packet after it.
+            let ahead = UInt64(backlog) * packetMicros
+            anchorPts = pts > ahead ? pts - ahead : 0
             anchorSample = now
+            lostClock = false
         }
     }
 
@@ -165,11 +179,16 @@ final class AudioPlayer {
     func stop() {
         if let queue = queue {
             AudioQueueStop(queue, true)
+            if let timeline = timeline {
+                AudioQueueDisposeTimeline(queue, timeline)
+            }
             AudioQueueDispose(queue, true)
         }
         queue = nil
+        timeline = nil
         started = false
         anchored = false
+        lostClock = false
         lock.lock()
         queued = 0
         lock.unlock()
@@ -180,9 +199,29 @@ final class AudioPlayer {
     private func sampleTime() -> Double? {
         guard let queue = queue else { return nil }
         var time = AudioTimeStamp()
-        guard AudioQueueGetCurrentTime(queue, nil, &time, nil) == noErr,
+        var skipped = DarwinBoolean(false)
+        guard AudioQueueGetCurrentTime(queue, timeline, &time, &skipped) == noErr,
               time.mFlags.contains(.sampleTimeValid) else { return nil }
+        if skipped.boolValue {
+            lostClock = true
+        }
         return time.mSampleTime
+    }
+
+    /// The host time to start the queue so a packet is heard at `heardAt`, or
+    /// nil if that has passed.
+    private func hostTime(heardAt: UInt64) -> AudioTimeStamp? {
+        let target = heardAt > outputLatencyMicros ? heardAt - outputLatencyMicros : 0
+        let now = monotonicMicros()
+        guard target > now else { return nil }
+        var info = mach_timebase_info_data_t()
+        mach_timebase_info(&info)
+        guard info.numer > 0 else { return nil }
+        let ticks = (target - now) * 1000 * UInt64(info.denom) / UInt64(info.numer)
+        var stamp = AudioTimeStamp()
+        stamp.mHostTime = mach_absolute_time() + ticks
+        stamp.mFlags = .hostTimeValid
+        return stamp
     }
 
     private func note(_ text: String) {
