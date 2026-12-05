@@ -312,7 +312,7 @@ fn make_dmg(app: &Path, dmg: &Path) -> Result {
     }
     fs::create_dir_all(&stage)?;
     run(Command::new("ditto").arg(app).arg(stage.join("Kastio.app")))?;
-    std::os::unix::fs::symlink("/Applications", stage.join("Applications"))?;
+    crate::symlink("/Applications", &stage.join("Applications"))?;
     if dmg.exists() {
         fs::remove_file(dmg)?;
     }
