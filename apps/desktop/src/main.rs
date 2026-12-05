@@ -18,6 +18,8 @@
 mod app;
 mod audio;
 mod health;
+#[cfg(windows)]
+mod hwdec;
 mod ipc;
 mod logging;
 mod overlay;
