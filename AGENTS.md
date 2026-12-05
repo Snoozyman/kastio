@@ -136,6 +136,7 @@ cargo xtask webos-repo <base-url>  both receivers plus a Homebrew Channel reposi
 cargo xtask macos      Kastio.app and a .dmg in dist/macos (on a Mac with Homebrew FFmpeg)
 cargo xtask linux      the desktop app plus its FFmpeg as a tarball, and an AppImage with KASTIO_APPIMAGETOOL (patchelf required)
 cargo xtask ios        the iPad receiver (.ipa) in dist/ios, with xtool on Linux or a Mac
+cargo xtask windows    the desktop app plus its FFmpeg DLLs as a zip in dist/ (on Windows, FFMPEG_DIR set)
 cargo xtask version [<x.y.z> | --check <tag>]  print, check or set the one version every app carries
 cargo xtask header     regenerate kastio.h with cbindgen
 cargo xtask valgrind   run the C smoke test against kastio.h under valgrind

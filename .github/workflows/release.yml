@@ -39,6 +39,10 @@ env:
   # xtool builds the iPad receiver; on macOS it uses the runner's Xcode.
   XTOOL_URL: https://github.com/xtool-org/xtool/releases/download/1.24.0/xtool.app.zip
   XTOOL_SHA256: a56e98d69dea02a97a17e609f0ae8771c57ffaab23f1d62513fd9ada222026b3
+  # BtbN's shared FFmpeg for the Windows zip; the same build as ci.yml's
+  # Windows check (BtbN prunes dated builds: update both files together).
+  FFMPEG_WINDOWS_URL: https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2026-12-05-12-43/ffmpeg-n9.1-10-g918444b930-win64-gpl-shared-9.1.zip
+  FFMPEG_WINDOWS_SHA256: 83ec4c92ed53b5d9557078e0345089c48897469a9136a858031f1a65c6156d56
 
 jobs:
   version:
@@ -225,9 +229,32 @@ jobs:
           path: dist/ios/*.ipa
           if-no-files-found: error
 
+  windows:
+    needs: version
+    runs-on: windows-2025
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal
+      - name: FFmpeg
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/ffmpeg.zip" "$FFMPEG_WINDOWS_URL"
+          echo "$FFMPEG_WINDOWS_SHA256  $RUNNER_TEMP/ffmpeg.zip" | sha256sum -c -
+          unzip -q "$RUNNER_TEMP/ffmpeg.zip" -d "$RUNNER_TEMP/unpacked"
+          mv "$RUNNER_TEMP"/unpacked/ffmpeg-* "$RUNNER_TEMP/ffmpeg"
+          echo "FFMPEG_DIR=$RUNNER_TEMP\\ffmpeg" >> "$GITHUB_ENV"
+      - run: cargo xtask windows
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: dist/*.zip
+          if-no-files-found: error
+
   release:
     if: startsWith(github.ref, 'refs/tags/')
-    needs: [version, linux, webos, android, macos, ios]
+    needs: [version, linux, windows, webos, android, macos, ios]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -235,7 +262,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           path: files
-          pattern: "{linux,tv,android,macos,ios}"
+          pattern: "{linux,windows,tv,android,macos,ios}"
           merge-multiple: true
       - name: GitHub release
         env:

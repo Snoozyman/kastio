@@ -68,7 +68,8 @@ jobs:
     env:
       # BtbN's shared FFmpeg (GPL, as the desktop app is GPL). BtbN prunes
       # dated builds after a few weeks; when the URL fails, pick the newest
-      # n9.1 win64-gpl-shared build and update both lines.
+      # n9.1 win64-gpl-shared build and update both lines, here and in
+      # release.yml (FFMPEG_WINDOWS_*).
       FFMPEG_URL: https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2026-12-05-12-43/ffmpeg-n9.1-10-g918444b930-win64-gpl-shared-9.1.zip
       FFMPEG_SHA256: 83ec4c92ed53b5d9557078e0345089c48897469a9136a858031f1a65c6156d56
     defaults:
@@ -97,16 +98,12 @@ jobs:
           echo "$RUNNER_TEMP\\ffmpeg\\bin" >> "$GITHUB_PATH"
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
-      # A build to try on a Windows PC until W3 packages a proper zip.
-      - name: Test build
-        run: |
-          cargo build --release --locked -p kastio-desktop
-          mkdir -p "$RUNNER_TEMP/kastio-windows"
-          cp target/release/kastio.exe "$RUNNER_TEMP"/ffmpeg/bin/*.dll "$RUNNER_TEMP/kastio-windows/"
+      # The zip a release ships, to try on a Windows PC.
+      - run: cargo xtask windows
       - uses: actions/upload-artifact@v4
         with:
           name: kastio-windows-test
-          path: ${{ runner.temp }}/kastio-windows
+          path: dist/windows/Kastio-*-windows-x86_64
           retention-days: 14
 
   android:
