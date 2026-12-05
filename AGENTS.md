@@ -108,7 +108,7 @@ Dependencies point downward only: apps → bindings → crates → `kastio-proto
 ## Hard rules for the Rust code
 
 - `kastio-proto` is sans-I/O. It must not depend on `tokio`, open sockets, spawn threads, or read the clock. Time is passed in as an argument. It must compile for `wasm32-unknown-unknown`.
-- `unsafe` is allowed only in `kastio-ffi`, the JNI wrapper, the native webOS receiver's `ndl.rs` and `sdl.rs` (runtime-loaded system libraries), and the desktop app's `send/hwenc.rs` (FFmpeg VAAPI frames, allowed 2026-12-03). Every `unsafe` block has a `// SAFETY:` comment.
+- `unsafe` is allowed only in `kastio-ffi`, the JNI wrapper, the native webOS receiver's `ndl.rs` and `sdl.rs` (runtime-loaded system libraries), the desktop app's `send/hwenc.rs` (FFmpeg VAAPI frames, allowed 2026-12-03), and its `hwdec.rs` (FFmpeg D3D11 decoding on Windows, allowed 2026-12-06). Every `unsafe` block has a `// SAFETY:` comment.
 - No panic may cross the FFI boundary. Every exported function wraps its body in `catch_unwind` and returns a status code.
 - No `unwrap`, `expect` or `panic!` in library code paths that handle input from the network or from the host app. Malformed input is an error value, never a crash.
 - Every wire-format change comes with updated golden vectors in `spec/` and a spec edit in the same commit, and only after the user has approved it.

@@ -40,11 +40,15 @@ pub struct Frame {
 pub struct VideoDecoder {
     decoder: ffmpeg::decoder::Video,
     picture: ffmpeg::frame::Video,
+    /// A hardware picture copied back to memory (Windows only).
+    #[cfg(windows)]
+    downloaded: ffmpeg::frame::Video,
     warned_format: bool,
 }
 
 impl VideoDecoder {
-    /// A low-delay H.264 decoder.
+    /// A low-delay H.264 decoder. On Windows it decodes on the GPU through
+    /// D3D11 when it can, and in software otherwise.
     ///
     /// # Errors
     ///
@@ -59,9 +63,13 @@ impl VideoDecoder {
             kind: threading::Type::Slice,
             count: 0,
         });
+        #[cfg(windows)]
+        attach_gpu(&mut context);
         Ok(Self {
             decoder: context.decoder().video()?,
             picture: ffmpeg::frame::Video::empty(),
+            #[cfg(windows)]
+            downloaded: ffmpeg::frame::Video::empty(),
             warned_format: false,
         })
     }
@@ -84,38 +92,135 @@ impl VideoDecoder {
         out
     }
 
-    fn copy_picture(&mut self) -> Option<Frame> {
-        let p = &self.picture;
-        let full_range = match p.format() {
-            Pixel::YUV420P => p.color_range() == color::Range::JPEG,
-            Pixel::YUVJ420P => true,
-            other => {
-                if !self.warned_format {
-                    log::warn!("video: unsupported picture format {other:?}");
-                    self.warned_format = true;
-                }
-                return None;
+    /// The latest picture in memory: as decoded, or copied off the GPU.
+    #[cfg(windows)]
+    fn picture_in_memory(&mut self) -> Option<&ffmpeg::frame::Video> {
+        if !crate::hwdec::on_gpu(&self.picture) {
+            return Some(&self.picture);
+        }
+        match crate::hwdec::download(&self.picture, &mut self.downloaded) {
+            Ok(()) => Some(&self.downloaded),
+            Err(e) => {
+                log::warn!("video: cannot copy a picture off the GPU: {e}");
+                None
             }
+        }
+    }
+
+    #[cfg(not(windows))]
+    fn picture_in_memory(&mut self) -> Option<&ffmpeg::frame::Video> {
+        Some(&self.picture)
+    }
+
+    fn copy_picture(&mut self) -> Option<Frame> {
+        let mut warned = self.warned_format;
+        let frame = self
+            .picture_in_memory()
+            .and_then(|p| to_frame(p, &mut warned));
+        self.warned_format = warned;
+        frame
+    }
+}
+
+/// Attaches a D3D11 device so the decoder decodes on the GPU; without one
+/// it stays a software decoder.
+#[cfg(windows)]
+fn attach_gpu(context: &mut codec::Context) {
+    let attached = crate::hwdec::HwDevice::open().and_then(|device| device.attach(context));
+    match attached {
+        Ok(()) => log::info!("video: decoding on the GPU (d3d11va)"),
+        Err(e) => log::info!("video: decoding in software, no d3d11va device: {e}"),
+    }
+}
+
+/// Copies a picture in memory into a [`Frame`]; `None` for a format the
+/// renderer cannot draw, warned about once.
+fn to_frame(p: &ffmpeg::frame::Video, warned: &mut bool) -> Option<Frame> {
+    let plane = |i: usize| Plane {
+        data: p.data(i).to_vec(),
+        stride: u32::try_from(p.stride(i)).unwrap_or(0),
+        width: p.plane_width(i),
+        height: p.plane_height(i),
+    };
+    let (planes, full_range) = match p.format() {
+        Pixel::YUV420P => (
+            [plane(0), plane(1), plane(2)],
+            p.color_range() == color::Range::JPEG,
+        ),
+        Pixel::YUVJ420P => ([plane(0), plane(1), plane(2)], true),
+        // What GPU decoding hands back: chroma interleaved in one plane.
+        Pixel::NV12 => {
+            let (u, v) = split_chroma(p.data(1), p.stride(1), p.plane_width(1), p.plane_height(1));
+            ([plane(0), u, v], p.color_range() == color::Range::JPEG)
+        }
+        other => {
+            if !*warned {
+                log::warn!("video: unsupported picture format {other:?}");
+                *warned = true;
+            }
+            return None;
+        }
+    };
+    Some(Frame {
+        pts_us: p.pts().and_then(|v| u64::try_from(v).ok()).unwrap_or(0),
+        width: p.width(),
+        height: p.height(),
+        planes,
+        colour: Colour {
+            // Phones encode HD; treat unspecified as BT.709.
+            bt709: !matches!(
+                p.color_space(),
+                color::Space::BT470BG | color::Space::SMPTE170M
+            ),
+            full_range,
+        },
+    })
+}
+
+/// Splits NV12's interleaved chroma plane (U and V alternating, rows
+/// `stride` bytes apart) into separate U and V planes of `width` x `height`
+/// samples. Rows cut short by a malformed plane are left as zeros.
+fn split_chroma(uv: &[u8], stride: usize, width: u32, height: u32) -> (Plane, Plane) {
+    let (w, h) = (width as usize, height as usize);
+    let mut u = vec![0_u8; w * h];
+    let mut v = vec![0_u8; w * h];
+    for (row, (u_row, v_row)) in u
+        .chunks_exact_mut(w.max(1))
+        .zip(v.chunks_exact_mut(w.max(1)))
+        .enumerate()
+    {
+        let Some(src) = uv.get(row * stride..).and_then(|r| r.get(..w * 2)) else {
+            break;
         };
-        let plane = |i: usize| Plane {
-            data: p.data(i).to_vec(),
-            stride: u32::try_from(p.stride(i)).unwrap_or(0),
-            width: p.plane_width(i),
-            height: p.plane_height(i),
-        };
-        Some(Frame {
-            pts_us: p.pts().and_then(|v| u64::try_from(v).ok()).unwrap_or(0),
-            width: p.width(),
-            height: p.height(),
-            planes: [plane(0), plane(1), plane(2)],
-            colour: Colour {
-                // Phones encode HD; treat unspecified as BT.709.
-                bt709: !matches!(
-                    p.color_space(),
-                    color::Space::BT470BG | color::Space::SMPTE170M
-                ),
-                full_range,
-            },
-        })
+        for (i, pair) in src.chunks_exact(2).enumerate() {
+            u_row[i] = pair[0];
+            v_row[i] = pair[1];
+        }
+    }
+    let plane = |data| Plane {
+        data,
+        stride: width,
+        width,
+        height,
+    };
+    (plane(u), plane(v))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn split_chroma_should_separate_u_and_v_and_skip_row_padding() {
+        // 2x2 chroma, rows padded to 6 bytes.
+        let uv = [1, 2, 3, 4, 0, 0, 5, 6, 7, 8, 0, 0];
+        let (u, v) = split_chroma(&uv, 6, 2, 2);
+        assert_eq!((u.data, v.data), (vec![1, 3, 5, 7], vec![2, 4, 6, 8]));
+    }
+
+    #[test]
+    fn split_chroma_should_leave_zeros_for_a_short_plane() {
+        let (u, v) = split_chroma(&[1, 2, 3, 4], 4, 2, 2);
+        assert_eq!((u.data, v.data), (vec![1, 3, 0, 0], vec![2, 4, 0, 0]));
     }
 }
