@@ -262,17 +262,21 @@ impl Capture {
     }
 }
 
-/// No screen capture on this OS yet; the sender reports it and stops.
+/// No screen capture on this OS yet; the sender reports it and stops. Nor
+/// can it add a display (Windows would need a display driver).
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
 pub async fn start(
     _restore_token: Option<&str>,
-    _screen: Screen,
+    screen: Screen,
     _sound: SoundSetup,
     _device: &str,
     _bounds: (u32, u32),
     _fps: u32,
     _extend_size: Option<(u32, u32)>,
 ) -> Result<Capture, CaptureError> {
+    if screen == Screen::Extend {
+        return Err(CaptureError::NoExtend);
+    }
     Err(CaptureError::Unsupported)
 }
 
