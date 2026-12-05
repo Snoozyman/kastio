@@ -9,6 +9,7 @@ mod linux;
 mod macos;
 mod version;
 mod webos_repo;
+mod windows;
 
 use std::error::Error;
 use std::path::{Path, PathBuf};
@@ -37,6 +38,8 @@ tasks:
   linux     the desktop app with its FFmpeg as a tarball in dist/, and an AppImage
             with KASTIO_APPIMAGETOOL set (needs patchelf)
   ios       the iPad receiver (.ipa) in dist/ios, with xtool on Linux or a Mac
+  windows   the desktop app with its FFmpeg DLLs as a zip in dist/ (on Windows,
+            with FFMPEG_DIR set)
   version [<x.y.z> | --check <tag>]
             print, check or set the one version every app carries
   header    regenerate crates/kastio-ffi/include/kastio.h with cbindgen
@@ -65,6 +68,7 @@ fn main() -> ExitCode {
         Some("macos") => macos::macos(),
         Some("linux") => linux::linux(),
         Some("ios") => ios::ios(),
+        Some("windows") => windows::windows(),
         Some("header") => header(),
         Some("vectors") => vectors(),
         // A "possible" leak is std's main-thread handle, kept for the
