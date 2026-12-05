@@ -87,7 +87,8 @@ const PORTAL_ANSWER: Duration = Duration::from_secs(2);
 /// [`Screen::Extend`] the desktop adds a display, shown in its display
 /// settings, and removes it when the capture stops. `device` names the
 /// output device in sound settings. The portal sends the screen at its own
-/// size and rate, so `_bounds` and `_fps` are left to the encoder.
+/// size, so `_bounds` is left to the encoder; it is asked for `fps`, which
+/// KWin also paces its own drawing to.
 ///
 /// An `extend_size` asks for an added display of that size, which only KDE
 /// Plasma can make (without the portal); elsewhere the portal picks the size.
@@ -97,12 +98,12 @@ pub async fn start(
     sound: SoundSetup,
     device: &str,
     _bounds: (u32, u32),
-    _fps: u32,
+    fps: u32,
     extend_size: Option<(u32, u32)>,
 ) -> Result<Capture, CaptureError> {
     if let (Screen::Extend, Some(size)) = (screen, extend_size) {
         if VirtualOutput::available() {
-            match start_sized(size, sound, device).await {
+            match start_sized(size, fps, sound, device).await {
                 Ok(capture) => return Ok(capture),
                 Err(e) => log::warn!("cast: {e}; the portal adds the display instead"),
             }
@@ -149,6 +150,7 @@ pub async fn start(
             remote: Some(fd),
             id: node,
             size: None,
+            fps,
         },
         sound,
         device,
@@ -174,6 +176,7 @@ pub async fn start(
 /// picks. The display goes when the capture stops.
 async fn start_sized(
     size: (u32, u32),
+    fps: u32,
     sound: SoundSetup,
     device: &str,
 ) -> Result<Capture, CaptureError> {
@@ -192,6 +195,7 @@ async fn start_sized(
             remote: None,
             id: output.node,
             size: Some(size),
+            fps,
         },
         sound,
         device,
@@ -212,6 +216,8 @@ async fn start_sized(
 /// offer. KWin resizes a display it added to the size the capture asks for
 /// (`ScreenCastStream::onStreamParamChanged`, KWin 6.8).
 const DEFAULT_SIZE: (u32, u32) = (1920, 1080);
+/// The highest frame rate the capture asks for.
+const MAX_FPS: u32 = 60;
 
 /// The PipeWire node that carries the screen.
 struct ScreenNode {
@@ -220,6 +226,8 @@ struct ScreenNode {
     id: u32,
     /// The picture size to ask for; KWin gives a display it added this size.
     size: Option<(u32, u32)>,
+    /// The frame rate to ask for; KWin draws the screen at this rate.
+    fps: u32,
 }
 
 /// A capture thread that runs, and what it sends.
@@ -285,7 +293,7 @@ fn serialize(object: spa::pod::Object) -> Result<Vec<u8>, String> {
 }
 
 /// The video formats this sender converts from.
-fn video_format_pod(preferred: (u32, u32)) -> Result<Vec<u8>, String> {
+fn video_format_pod(preferred: (u32, u32), fps: u32) -> Result<Vec<u8>, String> {
     serialize(spa::pod::object!(
         spa::utils::SpaTypes::ObjectParamFormat,
         spa::param::ParamType::EnumFormat,
@@ -325,9 +333,15 @@ fn video_format_pod(preferred: (u32, u32)) -> Result<Vec<u8>, String> {
             Choice,
             Range,
             Fraction,
-            spa::utils::Fraction { num: 30, denom: 1 },
+            spa::utils::Fraction {
+                num: fps.clamp(1, MAX_FPS),
+                denom: 1
+            },
             spa::utils::Fraction { num: 0, denom: 1 },
-            spa::utils::Fraction { num: 60, denom: 1 }
+            spa::utils::Fraction {
+                num: MAX_FPS,
+                denom: 1
+            }
         ),
     ))
 }
@@ -513,7 +527,7 @@ fn run_loop(
         })
         .register()
         .map_err(text)?;
-    let video_pod = video_format_pod(source.size.unwrap_or(DEFAULT_SIZE))?;
+    let video_pod = video_format_pod(source.size.unwrap_or(DEFAULT_SIZE), source.fps)?;
     let mut video_params = [Pod::from_bytes(&video_pod).ok_or("the video format does not parse")?];
     screen
         .connect(
@@ -928,7 +942,7 @@ mod tests {
 
     #[test]
     fn video_format_pod_parses() {
-        let pod = video_format_pod(DEFAULT_SIZE).expect("serialize");
+        let pod = video_format_pod(DEFAULT_SIZE, 30).expect("serialize");
         assert!(Pod::from_bytes(&pod).is_some());
     }
 
