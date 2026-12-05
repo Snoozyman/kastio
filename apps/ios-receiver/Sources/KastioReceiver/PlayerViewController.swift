@@ -186,6 +186,9 @@ final class PlayerViewController: UIViewController, ReceiverDelegate {
             audio.configure(rate: rate, channels: channels)
             targetDelayMicros = delayMs * 1000
             lastVideoDeadline = DispatchTime(uptimeNanoseconds: 0)
+            // A new cast, perhaps without sound, starts from no lateness.
+            videoLateMicros = 0
+            audioLateMicros = 0
         }
         if let id = (select?["selectId"] as? NSNumber)?.uint64Value {
             let status = receiver.ready(selectId: id)
