@@ -5,12 +5,15 @@
 //! be tested without a phone.
 //!
 //! ```text
-//! kastio-test-source [--port 47001] [--host 192.168.0.10] [--video clip.h264] [--audio clip.aac]
+//! kastio-test-source [--port 47001 | --dial-usb 47001] [--host 192.168.0.10] [--video clip.h264] [--audio clip.aac]
 //! ```
 //!
 //! It prints the launch parameters to hand to the sink. The clips are Annex B
 //! H.264 without B-frames and ADTS AAC at 48 kHz; the defaults are the tiny
 //! kastio-media fixtures.
+//!
+//! With `--dial-usb PORT` it dials a sink listening with the USB profile
+//! (spec: "USB profile"), such as an iPad behind `iproxy PORT:PORT`.
 
 #![forbid(unsafe_code)]
 
@@ -25,8 +28,8 @@ use kastio_proto::congestion::BitrateLimits;
 use kastio_proto::control::{AudioCapability, VideoCapability};
 use kastio_proto::negotiate::Capabilities;
 use kastio_proto::session::FEATURE_STATS;
-use kastio_proto::{Config, Event, Flags, Role, State};
-use kastio_transport::{listen, now, random_nonce, random_session_id, random_token, uri};
+use kastio_proto::{Config, Event, Flags, Role, State, usb_session, usb_token};
+use kastio_transport::{connect, listen, now, random_nonce, random_session_id, random_token, uri};
 
 type Result<T = ()> = std::result::Result<T, Box<dyn Error>>;
 
@@ -39,6 +42,8 @@ const AAC_FRAME_US: u64 = 1_000_000 * 1024 / 48_000;
 
 struct Args {
     port: u16,
+    /// Dial a USB-profile sink at 127.0.0.1:<port> instead of listening.
+    dial_usb: Option<u16>,
     host: Option<String>,
     video: String,
     audio: String,
@@ -47,6 +52,7 @@ struct Args {
 fn parse_args() -> Result<Args> {
     let mut args = Args {
         port: 47001,
+        dial_usb: None,
         host: None,
         video: format!("{FIXTURES}/clip.h264"),
         audio: format!("{FIXTURES}/clip.aac"),
@@ -56,6 +62,7 @@ fn parse_args() -> Result<Args> {
         let mut value = || it.next().ok_or_else(|| format!("{arg} needs a value"));
         match arg.as_str() {
             "--port" => args.port = value()?.parse()?,
+            "--dial-usb" => args.dial_usb = Some(value()?.parse()?),
             "--host" => args.host = Some(value()?),
             "--video" => args.video = value()?,
             "--audio" => args.audio = value()?,
@@ -112,19 +119,27 @@ async fn run(args: Args) -> Result {
         return Err("empty clip".into());
     }
 
-    let session = random_session_id()?;
-    let token = random_token()?;
-    let (source, mut events) = listen(config(session.clone(), token.clone())?, args.port).await?;
-    let host = args
-        .host
-        .or_else(|| lan_address().map(|a| a.to_string()))
-        .unwrap_or_else(|| "127.0.0.1".into());
-    let connect = uri::build(&host, source.local_port(), &session);
-    println!(
-        "{{\"uri\":\"{connect}\",\"token\":\"{}\"}}",
-        token.to_base64url()
-    );
-    eprintln!("waiting for a sink; Ctrl-C to stop");
+    let (source, mut events) = if let Some(port) = args.dial_usb {
+        let session = usb_session();
+        let target = uri::build("127.0.0.1", port, &session);
+        eprintln!("dialing {target} with the USB profile");
+        connect(&target, config(session, usb_token())?).await?
+    } else {
+        let session = random_session_id()?;
+        let token = random_token()?;
+        let (source, events) = listen(config(session.clone(), token.clone())?, args.port).await?;
+        let host = args
+            .host
+            .or_else(|| lan_address().map(|a| a.to_string()))
+            .unwrap_or_else(|| "127.0.0.1".into());
+        let connect = uri::build(&host, source.local_port(), &session);
+        println!(
+            "{{\"uri\":\"{connect}\",\"token\":\"{}\"}}",
+            token.to_base64url()
+        );
+        eprintln!("waiting for a sink; Ctrl-C to stop");
+        (source, events)
+    };
 
     loop {
         match events.recv().await {

@@ -7,6 +7,7 @@
 //! kastio-test-sink --adb [--out cast.mp4]
 //! kastio-test-sink --launch '{"uri":"cast://...","token":"..."}' [--host H] [--out cast.mp4]
 //! kastio-test-sink --discoverable [--name NAME] [--out cast.mp4]
+//! kastio-test-sink --listen-usb PORT [--out cast.mp4]
 //! ```
 //!
 //! `--adb` reads the launch parameters a debug build of the Android app logs,
@@ -14,12 +15,16 @@
 //!
 //! `--discoverable` shows the sink in the phone's device list (SSDP on UDP
 //! port 1900) and waits until the phone launches it.
+//!
+//! `--listen-usb` listens on loopback with the USB profile (spec: "USB
+//! profile"), the way the iPad receiver does; a source dials it.
 
 #![forbid(unsafe_code)]
 
 use std::error::Error;
 use std::fs::File;
 use std::io::{BufWriter, Write};
+use std::net::{Ipv4Addr, SocketAddr};
 use std::process::{Command, ExitCode};
 use std::time::Duration;
 
@@ -33,7 +38,7 @@ use kastio_proto::congestion::BitrateLimits;
 use kastio_proto::control::{AudioCapability, Select, Track, VideoCapability};
 use kastio_proto::negotiate::Capabilities;
 use kastio_proto::session::{CloseReason, FEATURE_STATS};
-use kastio_proto::{Config, Event, Flags, Header, Role, Token};
+use kastio_proto::{Config, Event, Flags, Header, Role, Token, usb_session, usb_token};
 use kastio_transport::uri;
 use serde_json::Value;
 
@@ -48,6 +53,8 @@ struct Args {
     adb: bool,
     discoverable: bool,
     name: Option<String>,
+    /// Listen on 127.0.0.1:<port> with the USB profile; a source dials in.
+    listen_usb: Option<u16>,
     out: String,
 }
 
@@ -58,6 +65,7 @@ fn parse_args() -> Result<Args> {
         adb: false,
         discoverable: false,
         name: None,
+        listen_usb: None,
         out: "cast.mp4".into(),
     };
     let mut it = std::env::args().skip(1);
@@ -69,13 +77,20 @@ fn parse_args() -> Result<Args> {
             "--adb" => args.adb = true,
             "--discoverable" => args.discoverable = true,
             "--name" => args.name = Some(it.next().ok_or("--name needs a value")?),
+            "--listen-usb" => {
+                args.listen_usb = Some(it.next().ok_or("--listen-usb needs a port")?.parse()?);
+            }
             other => return Err(format!("unknown argument {other}").into()),
         }
     }
-    let modes =
-        usize::from(args.adb) + usize::from(args.discoverable) + usize::from(args.launch.is_some());
+    let modes = usize::from(args.adb)
+        + usize::from(args.discoverable)
+        + usize::from(args.launch.is_some())
+        + usize::from(args.listen_usb.is_some());
     if modes != 1 {
-        return Err("use one of --adb, --discoverable or --launch '<json>'".into());
+        return Err(
+            "use one of --adb, --discoverable, --listen-usb PORT or --launch '<json>'".into(),
+        );
     }
     Ok(args)
 }
@@ -263,6 +278,17 @@ impl Recorder {
 }
 
 async fn run(args: Args) -> Result {
+    let (handle, mut events) = if let Some(port) = args.listen_usb {
+        let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
+        eprintln!("listening on {addr} with the USB profile");
+        kastio_transport::listen_on(sink_config(usb_token(), usb_session())?, addr).await?
+    } else {
+        dial(&args).await?
+    };
+    record(&args, handle, &mut events).await
+}
+
+async fn dial(args: &Args) -> Result<(kastio_transport::Handle, kastio_transport::Events)> {
     let launch = match (&args.launch, args.discoverable) {
         (Some(json), _) => json.clone(),
         (None, true) => launch_from_phone(args.name.as_deref()).await?,
@@ -286,8 +312,14 @@ async fn run(args: Args) -> Result {
     }
     let dial = uri::build(&host, target.port, &target.session);
     eprintln!("dialing {dial}");
-    let (handle, mut events) =
-        kastio_transport::connect(&dial, sink_config(token, target.session)?).await?;
+    Ok(kastio_transport::connect(&dial, sink_config(token, target.session)?).await?)
+}
+
+async fn record(
+    args: &Args,
+    handle: kastio_transport::Handle,
+    events: &mut kastio_transport::Events,
+) -> Result {
     let mut recorder = Recorder {
         select: None,
         avcc: None,
