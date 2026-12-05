@@ -41,11 +41,13 @@ pub enum Sound {
     /// A copy of whatever the default output plays; the computer keeps
     /// playing it too.
     Mirror,
+    /// No sound: the cast is picture only, and the computer keeps its sound.
+    Off,
 }
 
 impl Sound {
     /// Every choice, as the tray lists them.
-    pub const ALL: [Self; 2] = [Self::Output, Self::Mirror];
+    pub const ALL: [Self; 3] = [Self::Output, Self::Mirror, Self::Off];
 
     /// The name used on the command line and in `sender.json`.
     #[must_use]
@@ -53,6 +55,7 @@ impl Sound {
         match self {
             Self::Output => "output",
             Self::Mirror => "mirror",
+            Self::Off => "off",
         }
     }
 
@@ -62,6 +65,7 @@ impl Sound {
         match self {
             Self::Output => "Kastio output device",
             Self::Mirror => "Mirror current output",
+            Self::Off => "No sound",
         }
     }
 

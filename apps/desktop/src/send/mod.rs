@@ -5,7 +5,7 @@
 //!
 //! ```text
 //! kastio cast [--tv NAME] [--resolution 720p|1080p|1440p|4k] [--fps 30|60]
-//!             [--sound output|mirror] [--move-playing on|off]
+//!             [--sound output|mirror|off] [--move-playing on|off]
 //!                           one cast, until Ctrl-C, SIGTERM or the TV ends it
 //! kastio cast --list        the TVs found on the network
 //! ```
@@ -198,7 +198,8 @@ fn host_name() -> String {
         .unwrap_or_else(|| "Desktop".into())
 }
 
-fn capabilities(size: (u32, u32), fps: u32) -> Capabilities {
+/// What the source can send; no audio when `sound` is false.
+fn capabilities(size: (u32, u32), fps: u32, sound: bool) -> Capabilities {
     let video = |profile: &str| VideoCapability {
         codec: "h264".into(),
         profile: Some(profile.into()),
@@ -209,11 +210,15 @@ fn capabilities(size: (u32, u32), fps: u32) -> Capabilities {
     };
     Capabilities {
         video: vec![video("high"), video("baseline")],
-        audio: vec![AudioCapability {
-            codec: "aac-lc".into(),
-            rates: vec![capture::AUDIO_RATE],
-            channels: capture::AUDIO_CHANNELS,
-        }],
+        audio: if sound {
+            vec![AudioCapability {
+                codec: "aac-lc".into(),
+                rates: vec![capture::AUDIO_RATE],
+                channels: capture::AUDIO_CHANNELS,
+            }]
+        } else {
+            Vec::new()
+        },
     }
 }
 
@@ -433,7 +438,7 @@ async fn cast(args: Args) -> Result {
         token: token.clone(),
         session: session.clone(),
         nonce: random_nonce().map_err(|e| e.to_string())?,
-        capabilities: capabilities(frame, fps),
+        capabilities: capabilities(frame, fps, sound.sound != Sound::Off),
         features: vec![FEATURE_STATS.into()],
         bitrate,
         audio_bitrate: AUDIO_BITRATE,
@@ -929,9 +934,21 @@ mod tests {
 
     #[test]
     fn capabilities_offer_high_then_baseline() {
-        let caps = capabilities((1920, 1080), 30);
+        let caps = capabilities((1920, 1080), 30, true);
         let profiles: Vec<_> = caps.video.iter().map(|v| v.profile.as_deref()).collect();
         assert_eq!(profiles, vec![Some("high"), Some("baseline")]);
+    }
+
+    #[test]
+    fn capabilities_without_sound_offer_no_audio() {
+        assert!(capabilities((1920, 1080), 30, false).audio.is_empty());
+        assert_eq!(capabilities((1920, 1080), 30, true).audio.len(), 1);
+    }
+
+    #[test]
+    fn parse_args_reads_sound_off() {
+        let args = parse(&["--sound", "off"]).expect("args");
+        assert_eq!(args.sound, Some(Sound::Off));
     }
 
     fn parse(args: &[&str]) -> Result<Args> {

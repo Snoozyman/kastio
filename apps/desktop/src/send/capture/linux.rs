@@ -399,7 +399,8 @@ fn sound_properties(sound: Sound, description: &str) -> pw::properties::Properti
             "node.always-process" => "true",
             "audio.position" => "FL,FR",
         },
-        Sound::Mirror => properties! {
+        // `Off` opens no sound stream; it never gets here.
+        Sound::Mirror | Sound::Off => properties! {
             *pw::keys::MEDIA_TYPE => "Audio",
             *pw::keys::MEDIA_CATEGORY => "Capture",
             *pw::keys::MEDIA_ROLE => "Screen",
@@ -416,7 +417,7 @@ fn sound_flags(sound: Sound) -> pw::stream::StreamFlags {
         // An output device waits for apps to link to it.
         Sound::Output => flags,
         // A mirror links itself to the default output's monitor.
-        Sound::Mirror => flags | pw::stream::StreamFlags::AUTOCONNECT,
+        Sound::Mirror | Sound::Off => flags | pw::stream::StreamFlags::AUTOCONNECT,
     }
 }
 
@@ -523,53 +524,61 @@ fn run_loop(
         )
         .map_err(text)?;
 
-    let sound = pw::stream::StreamBox::new(
-        &sound_core,
-        "kastio-sound",
-        sound_properties(sound_choice, description),
-    )
-    .map_err(text)?;
-    let _sound_listener = sound
-        .add_local_listener_with_user_data(())
-        .process(move |stream, ()| {
-            let Some(mut buffer) = stream.dequeue_buffer() else {
-                return;
-            };
-            let captured = kastio_transport::now();
-            let Some(data) = buffer.datas_mut().first_mut() else {
-                return;
-            };
-            let size = usize::try_from(data.chunk().size()).unwrap_or(0);
-            let offset = usize::try_from(data.chunk().offset()).unwrap_or(0);
-            let Some(bytes) = data.data().and_then(|b| b.get(offset..offset + size)) else {
-                return;
-            };
-            let samples: Vec<f32> = bytes
-                .chunks_exact(4)
-                .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]))
-                .collect();
-            let frames = samples.len() as u64 / u64::from(AUDIO_CHANNELS);
-            let span = Duration::from_micros(frames * 1_000_000 / u64::from(AUDIO_RATE));
-            let chunk = AudioChunk {
-                samples,
-                captured: captured.saturating_sub(span),
-            };
-            if let Err(TrySendError::Disconnected(_)) = audio_tx.try_send(chunk) {
-                // As for video: Capture's drop ends the loop.
-            }
-        })
-        .register()
-        .map_err(text)?;
-    let audio_pod = audio_format_pod()?;
-    let mut audio_params = [Pod::from_bytes(&audio_pod).ok_or("the audio format does not parse")?];
-    sound
-        .connect(
-            spa::utils::Direction::Input,
-            None,
-            sound_flags(sound_choice),
-            &mut audio_params,
+    let _sound = if sound_choice == Sound::Off {
+        // Nothing captures sound; the audio channel closes.
+        drop(audio_tx);
+        None
+    } else {
+        let sound = pw::stream::StreamBox::new(
+            &sound_core,
+            "kastio-sound",
+            sound_properties(sound_choice, description),
         )
         .map_err(text)?;
+        let _sound_listener = sound
+            .add_local_listener_with_user_data(())
+            .process(move |stream, ()| {
+                let Some(mut buffer) = stream.dequeue_buffer() else {
+                    return;
+                };
+                let captured = kastio_transport::now();
+                let Some(data) = buffer.datas_mut().first_mut() else {
+                    return;
+                };
+                let size = usize::try_from(data.chunk().size()).unwrap_or(0);
+                let offset = usize::try_from(data.chunk().offset()).unwrap_or(0);
+                let Some(bytes) = data.data().and_then(|b| b.get(offset..offset + size)) else {
+                    return;
+                };
+                let samples: Vec<f32> = bytes
+                    .chunks_exact(4)
+                    .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+                    .collect();
+                let frames = samples.len() as u64 / u64::from(AUDIO_CHANNELS);
+                let span = Duration::from_micros(frames * 1_000_000 / u64::from(AUDIO_RATE));
+                let chunk = AudioChunk {
+                    samples,
+                    captured: captured.saturating_sub(span),
+                };
+                if let Err(TrySendError::Disconnected(_)) = audio_tx.try_send(chunk) {
+                    // As for video: Capture's drop ends the loop.
+                }
+            })
+            .register()
+            .map_err(text)?;
+        let audio_pod = audio_format_pod()?;
+        let mut audio_params =
+            [Pod::from_bytes(&audio_pod).ok_or("the audio format does not parse")?];
+        sound
+            .connect(
+                spa::utils::Direction::Input,
+                None,
+                sound_flags(sound_choice),
+                &mut audio_params,
+            )
+            .map_err(text)?;
+        Some((sound, _sound_listener))
+    };
 
     let default = match sound_choice {
         Sound::Output => {
@@ -588,7 +597,7 @@ fn run_loop(
                 }
             }
         }
-        Sound::Mirror => None,
+        Sound::Mirror | Sound::Off => None,
     };
 
     // The receiver may have given up waiting; capture then stops at once.
