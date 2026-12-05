@@ -7,7 +7,7 @@
 //! D-Bus (KDE shows these natively; GNOME needs the AppIndicator extension).
 
 use std::cell::RefCell;
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", windows)))]
 use std::process::ExitCode;
 
 use tray_icon::menu::{Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem, Submenu};
@@ -218,14 +218,14 @@ impl TrayMenu {
     }
 }
 
-/// Elsewhere the tray lives on the app's own thread: KSNI serves D-Bus from
+/// On Linux the tray lives on the app's own thread: KSNI serves D-Bus from
 /// a thread of its own.
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", windows)))]
 pub type Tray = TrayMenu;
 
 /// Shows the tray with `status` and runs `run` with it (or without one, on
 /// a desktop that has no tray) until it returns.
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", windows)))]
 pub fn with_tray(status: &str, run: impl FnOnce(Option<&Tray>) -> ExitCode) -> ExitCode {
     let tray = TrayMenu::new(status)
         .map_err(|e| log::warn!("kastio: no tray icon: {e}"))
@@ -238,15 +238,16 @@ pub fn with_tray(status: &str, run: impl FnOnce(Option<&Tray>) -> ExitCode) -> E
     code
 }
 
-#[cfg(target_os = "macos")]
-pub use macos::{Tray, with_tray};
+#[cfg(any(target_os = "macos", windows))]
+pub use event_loop::{Tray, with_tray};
 
-/// macOS: the menu bar needs the main thread's event loop, and an open menu
-/// holds that thread until it closes. So the main thread runs only the
-/// event loop and the menu, and the app runs on a thread of its own with a
-/// [`Tray`] that passes updates in and choices out.
-#[cfg(target_os = "macos")]
-mod macos {
+/// macOS and Windows: the icon needs an event loop on the thread that made
+/// it (on macOS the main thread), and an open menu holds that thread until
+/// it closes. So the main thread runs only the event loop and the menu, and
+/// the app runs on a thread of its own with a [`Tray`] that passes updates
+/// in and choices out.
+#[cfg(any(target_os = "macos", windows))]
+mod event_loop {
     use std::process::ExitCode;
     use std::sync::mpsc::{Receiver, Sender, channel};
     use std::time::{Duration, Instant};
@@ -254,6 +255,7 @@ mod macos {
     use winit::application::ApplicationHandler;
     use winit::event::{StartCause, WindowEvent};
     use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
+    #[cfg(target_os = "macos")]
     use winit::platform::macos::{ActivationPolicy, EventLoopBuilderExtMacOS};
     use winit::window::WindowId;
 
@@ -316,7 +318,7 @@ mod macos {
             // The icon may only be made once the loop runs (tray-icon docs).
             if cause == StartCause::Init {
                 self.menu = TrayMenu::new(&self.status)
-                    .map_err(|e| log::warn!("kastio: no menu-bar icon: {e}"))
+                    .map_err(|e| log::warn!("kastio: no tray icon: {e}"))
                     .ok();
             }
             if let Some(menu) = &self.menu {
@@ -348,19 +350,19 @@ mod macos {
         }
     }
 
-    /// Runs the menu bar on this (the main) thread, as a menu-bar app with
-    /// no Dock icon, and `run` on another until it returns.
+    /// Runs the tray on this (the main) thread, on macOS as a menu-bar app
+    /// with no Dock icon, and `run` on another until it returns.
     pub fn with_tray(
         status: &str,
         run: impl FnOnce(Option<&Tray>) -> ExitCode + Send + 'static,
     ) -> ExitCode {
-        let event_loop = match EventLoop::<Update>::with_user_event()
-            .with_activation_policy(ActivationPolicy::Accessory)
-            .build()
-        {
+        let mut builder = EventLoop::<Update>::with_user_event();
+        #[cfg(target_os = "macos")]
+        builder.with_activation_policy(ActivationPolicy::Accessory);
+        let event_loop = match builder.build() {
             Ok(event_loop) => event_loop,
             Err(e) => {
-                log::warn!("kastio: no menu-bar icon: {e}");
+                log::warn!("kastio: no tray icon: {e}");
                 return run(None);
             }
         };
@@ -390,7 +392,7 @@ mod macos {
             actions: actions_tx,
         };
         if let Err(e) = event_loop.run_app(&mut bar) {
-            log::warn!("kastio: menu bar stopped: {e}");
+            log::warn!("kastio: tray stopped: {e}");
         }
         worker.join().unwrap_or(ExitCode::FAILURE)
     }
