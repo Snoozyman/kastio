@@ -2,7 +2,7 @@
 
 Plays a cast from the computer on an iPad over the USB cable. The iPad is the sink and listens on loopback; the computer dials it through usbmuxd (`iproxy`), using the fixed values of the spec's "USB profile". The trust is the usbmux pairing.
 
-Status: phase I4. The desktop app casts to it (`kastio cast`, or the tray). H.264 is decoded by an `AVSampleBufferDisplayLayer` (VideoToolbox in hardware), AAC by an `AudioQueue`. Audio is the master clock, as the spec's "Timing and A/V sync" asks, and the app reports latency to the source with `kastio_sink_report`. It advertises up to 1920x1080 at 30 fps for now.
+Status: phase I4. The desktop app casts to it (`kastio cast`, or the tray). H.264 is decoded by an `AVSampleBufferDisplayLayer` (VideoToolbox in hardware), AAC by an `AudioQueue`. Audio is the master clock, as the spec's "Timing and A/V sync" asks, and the app reports latency to the source with `kastio_sink_report`. It advertises up to 1920x1080 at 60 fps.
 
 The first device is an iPad Air 1 (iOS 12.5.8), so the app targets iOS 12.2 and sticks to iOS 12 APIs. `ObjCSelfShim.swift` supplies `objc_opt_self`, which iOS 12's libobjc lacks.
 
