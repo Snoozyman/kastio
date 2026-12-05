@@ -21,11 +21,26 @@ const ID_PREFIX: &str = "usb:";
 /// How long `iproxy` gets to start listening.
 const FORWARD_READY: Duration = Duration::from_secs(3);
 
+/// One of the usbmuxd tools. On Windows it runs with no console window, as
+/// the app has none and each would otherwise flash one.
+fn tool(name: &str) -> Command {
+    #[cfg_attr(not(windows), expect(unused_mut, reason = "only Windows sets flags"))]
+    let mut command = Command::new(name);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        /// The Win32 process creation flag `CREATE_NO_WINDOW`.
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    command
+}
+
 /// The iPads on USB that usbmuxd knows, paired or not. Empty when the tools
 /// are not installed.
 #[must_use]
 pub fn ipads() -> Vec<Device> {
-    let Ok(out) = Command::new("idevice_id").arg("-l").output() else {
+    let Ok(out) = tool("idevice_id").arg("-l").output() else {
         log::debug!("usb: idevice_id is not installed");
         return Vec::new();
     };
@@ -63,7 +78,7 @@ fn device_name(udid: &str) -> Option<String> {
 
 /// One `ideviceinfo` key. Fails on an unpaired device.
 fn info(udid: &str, key: &str) -> Option<String> {
-    let out = Command::new("ideviceinfo")
+    let out = tool("ideviceinfo")
         .args(["-u", udid, "-k", key])
         .stderr(Stdio::null())
         .output()
@@ -95,7 +110,7 @@ impl Drop for Forward {
 /// Returns a message if `iproxy` is missing or does not start listening.
 pub fn forward(udid: &str, device_port: u16) -> Result<Forward, String> {
     let port = free_port().map_err(|e| format!("no free local port: {e}"))?;
-    let child = Command::new("iproxy")
+    let child = tool("iproxy")
         .args(["-u", udid, &format!("{port}:{device_port}")])
         .stdout(Stdio::null())
         .stderr(Stdio::null())
