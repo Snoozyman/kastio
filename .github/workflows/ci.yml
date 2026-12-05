@@ -97,6 +97,17 @@ jobs:
           echo "$RUNNER_TEMP\\ffmpeg\\bin" >> "$GITHUB_PATH"
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
+      # A build to try on a Windows PC until W3 packages a proper zip.
+      - name: Test build
+        run: |
+          cargo build --release --locked -p kastio-desktop
+          mkdir -p "$RUNNER_TEMP/kastio-windows"
+          cp target/release/kastio.exe "$RUNNER_TEMP"/ffmpeg/bin/*.dll "$RUNNER_TEMP/kastio-windows/"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kastio-windows-test
+          path: ${{ runner.temp }}/kastio-windows
+          retention-days: 14
 
   android:
     name: Android libraries
