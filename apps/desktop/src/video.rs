@@ -43,6 +43,10 @@ pub struct VideoDecoder {
     /// A hardware picture copied back to memory (Windows only).
     #[cfg(windows)]
     downloaded: ffmpeg::frame::Video,
+    /// Whether the decoding path has been logged; it is known only once a
+    /// picture arrives, as FFmpeg may fall back to software after opening.
+    #[cfg(windows)]
+    reported_path: bool,
     warned_format: bool,
 }
 
@@ -70,6 +74,8 @@ impl VideoDecoder {
             picture: ffmpeg::frame::Video::empty(),
             #[cfg(windows)]
             downloaded: ffmpeg::frame::Video::empty(),
+            #[cfg(windows)]
+            reported_path: false,
             warned_format: false,
         })
     }
@@ -95,7 +101,16 @@ impl VideoDecoder {
     /// The latest picture in memory: as decoded, or copied off the GPU.
     #[cfg(windows)]
     fn picture_in_memory(&mut self) -> Option<&ffmpeg::frame::Video> {
-        if !crate::hwdec::on_gpu(&self.picture) {
+        let on_gpu = crate::hwdec::on_gpu(&self.picture);
+        if !self.reported_path {
+            self.reported_path = true;
+            if on_gpu {
+                log::info!("video: decoding on the GPU (d3d11va)");
+            } else {
+                log::info!("video: decoding in software");
+            }
+        }
+        if !on_gpu {
             return Some(&self.picture);
         }
         match crate::hwdec::download(&self.picture, &mut self.downloaded) {
@@ -122,14 +137,14 @@ impl VideoDecoder {
     }
 }
 
-/// Attaches a D3D11 device so the decoder decodes on the GPU; without one
-/// it stays a software decoder.
+/// Attaches a D3D11 device so the decoder can decode on the GPU; without
+/// one it stays a software decoder. Which one it uses is logged with the
+/// first picture.
 #[cfg(windows)]
 fn attach_gpu(context: &mut codec::Context) {
     let attached = crate::hwdec::HwDevice::open().and_then(|device| device.attach(context));
-    match attached {
-        Ok(()) => log::info!("video: decoding on the GPU (d3d11va)"),
-        Err(e) => log::info!("video: decoding in software, no d3d11va device: {e}"),
+    if let Err(e) = attached {
+        log::info!("video: no d3d11va device: {e}");
     }
 }
 
