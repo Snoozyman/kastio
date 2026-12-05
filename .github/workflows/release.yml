@@ -204,6 +204,7 @@ jobs:
     # Apple ID (xtool, AltStore, Sideloadly). A debug build, as iOS 12 needs
     # (xtask/src/ios.rs).
     runs-on: macos-26
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - run: rustup toolchain install stable --profile minimal --target aarch64-apple-ios
@@ -212,8 +213,10 @@ jobs:
           curl -fsSL -o "$RUNNER_TEMP/xtool.zip" "$XTOOL_URL"
           echo "$XTOOL_SHA256  $RUNNER_TEMP/xtool.zip" | shasum -a 256 -c
           ditto -x -k "$RUNNER_TEMP/xtool.zip" "$RUNNER_TEMP"
-          echo "$RUNNER_TEMP/xtool.app/Contents/MacOS" >> "$GITHUB_PATH"
+          # The CLI wrapper; the bare binary opens the Mac app and waits.
+          echo "$RUNNER_TEMP/xtool.app/Contents/Resources/bin" >> "$GITHUB_PATH"
       - run: xcodebuild -version && swift --version
+      - run: xtool --version
       - run: cargo xtask ios
       - run: mv dist/ios/Kastio.ipa "dist/ios/Kastio-${{ needs.version.outputs.version }}-ipad.ipa"
       - uses: actions/upload-artifact@v4
