@@ -327,7 +327,7 @@ session id            32 ASCII bytes (the hex string)
 
 A sink reached over a USB cable through a port forward that requires device pairing (Apple's usbmuxd, where `idevicepair` has paired the computer and the device) has no launch API or screen code to carry a token. On such a link the pairing is the trust, and both sides use fixed values:
 
-- The sink listens on the loopback interface only, so only the port forward can reach it; the source dials it. Listening on any other interface with these values is not allowed.
+- The sink listens on the loopback interface only, so no other machine can reach it except through the pairing-gated port forward; the source dials it. Other apps on the same device can still reach loopback, so the profile does not keep them out. Listening on any other interface with these values is not allowed.
 - The pairing token is SHA-256 of the 17 ASCII bytes `cast-usb-v1 token`: `132a291b681ecceeffa7efffc250b2263e7ebbc273a860f33a643c0018ea9e98` in hex.
 - The session id is the first 16 bytes of SHA-256 of the 19 ASCII bytes `cast-usb-v1 session`, as hex: `2f354077a3405dda5ee6c33579ae5417`.
 - `hello` and `auth` are unchanged. With public values the `mac` proves nothing; it only keeps one code path.
