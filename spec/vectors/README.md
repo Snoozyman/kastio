@@ -5,7 +5,7 @@
 
 | Key | Contents | How to use it |
 | --- | --- | --- |
-| `messages` | One example of every MVP control message and of video and audio media with each flag | Parse `hex` and compare with `header` (and `json` for control). The Kastio encoder reproduces `hex` byte for byte; other encoders may order JSON keys differently. |
+| `messages` | One example of every MVP control message, of video and audio media with each flag, and of input messages (with `pointer`, the payload's fields) | Parse `hex` and compare with `header` (and `json` for control). The Kastio encoder reproduces `hex` byte for byte; other encoders may order JSON keys differently. |
 | `rejected` | Inputs with an `expect` of `error-1003`, `skip` or `accept` | `error-1003`: the message is malformed, so a session ends with error 1003. `skip`: an unknown type or control name, ignored. `accept`: valid despite extra fields or set reserved bits. |
 | `auth` | Token, both nonces, session id, sender role and the expected `mac` | Compute the HMAC-SHA-256 from the spec's "Exact authentication bytes" and compare. |
 | `sessions` | A recorded session between a source and a sink, with both configurations | See below. |

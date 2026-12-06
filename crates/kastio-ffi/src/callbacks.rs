@@ -134,7 +134,8 @@ impl Dispatcher {
                 }
                 CloseReason::PeerBye(_) | CloseReason::LocalClose => {}
             },
-            Event::PeerHello { .. } | Event::Stats(_) => {}
+            // C sources do not list the input feature, so never get Input.
+            Event::PeerHello { .. } | Event::Stats(_) | Event::Input(_) => {}
         }
     }
 

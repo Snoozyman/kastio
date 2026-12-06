@@ -55,7 +55,7 @@ The protocol must be implementable in a weekend on any platform that has a WebSo
 - Device discovery and app launch. The spec defines what they must hand over, not how they work.
 - DRM-protected content.
 - Internet or NAT traversal. The protocol assumes both devices share a local network.
-- Input back-channel (touch or remote control events from sink to source). A message type is reserved for it.
+- Raw multi-touch and keyboard input. The input back-channel (see "Input back-channel") carries pointer events only.
 - Multiple sinks per session.
 
 ## Architecture
@@ -151,7 +151,7 @@ Every message is a 16-byte header followed by a payload. All integers are unsign
 
 | Offset | Bytes | Field | Meaning |
 | --- | --- | --- | --- |
-| 0 | 1 | `type` | `0x00` control, `0x01` video, `0x02` audio |
+| 0 | 1 | `type` | `0x00` control, `0x01` video, `0x02` audio, `0x03` input |
 | 1 | 1 | `flags` | Bit 0 KEY, bit 1 CONFIG, bit 2 DISCARDABLE. Bits 3 to 7 are zero. |
 | 2 | 1 | `track` | Track number assigned in `select`. Zero for control. |
 | 3 | 1 | `reserved` | Sent as zero, ignored on receipt |
@@ -166,7 +166,7 @@ Every message is a 16-byte header followed by a payload. All integers are unsign
 
 **Type ranges**
 
-- `0x03` is reserved for the input back-channel.
+- `0x03` is the input back-channel, used only when both sides list the `input` feature.
 - `0x04` to `0x7F` are reserved for future versions.
 - `0x80` to `0xFF` are free for experiments and vendor extensions.
 
@@ -294,6 +294,27 @@ All integers are non-negative and below 2^53, so they survive JSON parsers that 
 | `limit` | `maxBitrate`, `maxWidth`, `maxHeight`, `maxFps` integers, each optional; absent means no limit |
 | `error` | `code` integer; `message` string; `fatal` boolean |
 | `bye` | `reason` string, optional |
+
+## Input back-channel
+
+A sink with a touch screen or pointer may control the source's screen, as a mouse would (added 2026-12-06). It is optional: both sides list the feature `input` in `hello`, and only then does the sink send input messages. A source that cannot inject input leaves the feature out.
+
+- **Who sends.** Only the sink, and only in Streaming. A source never sends them, and a sink ignores any it receives.
+- **Header.** `type` `0x03`, `flags` zero, `track` zero. `seq` counts input messages, starting at 0. `pts` is the sink's clock in microseconds when the event happened; it orders events but is not mapped to the media clock.
+- **Payload.** 10 bytes, big-endian:
+
+| Offset | Bytes | Field | Meaning |
+| --- | --- | --- | --- |
+| 0 | 1 | `kind` | `1` move, `2` press, `3` release, `4` scroll |
+| 1 | 1 | `button` | `1` primary, `2` secondary, `3` middle for press and release; `0` for move and scroll |
+| 2 | 2 | `x` | Pointer position across the picture: `0` is the left edge of the first column, `65535` the right edge of the last |
+| 4 | 2 | `y` | The same, from top to bottom |
+| 6 | 2 | `dx` | Scroll only, signed (two's complement), in pixels of the picture in `select`; positive moves the view right. Zero otherwise. |
+| 8 | 2 | `dy` | The same, positive moves the view down |
+
+- **Positions** are in the picture as `select` sized it, so they do not depend on how large the sink draws it. Every event carries the position, and the source moves the pointer there before it presses, releases or scrolls.
+- **Gestures** are the sink's business: it turns touches into these events, for example a tap into a move, a press and a release.
+- **Lenient parsing.** A source skips an input message whose payload is shorter than 10 bytes or whose `kind` or `button` it does not know, and ignores bytes after the tenth. None of these end the session.
 
 ## Security
 

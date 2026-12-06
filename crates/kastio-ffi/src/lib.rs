@@ -66,6 +66,21 @@ pub const KASTIO_FLAG_KEY: u8 = 1;
 /// Flag bit: decoder configuration, not a frame.
 pub const KASTIO_FLAG_CONFIG: u8 = 2;
 
+/// `kastio_send_input` kind: the pointer moved.
+pub const KASTIO_INPUT_MOVE: u8 = 1;
+/// `kastio_send_input` kind: a button went down.
+pub const KASTIO_INPUT_PRESS: u8 = 2;
+/// `kastio_send_input` kind: a button came up.
+pub const KASTIO_INPUT_RELEASE: u8 = 3;
+/// `kastio_send_input` kind: scrolled by `dx`, `dy`.
+pub const KASTIO_INPUT_SCROLL: u8 = 4;
+/// `kastio_send_input` button: primary (left).
+pub const KASTIO_BUTTON_PRIMARY: u8 = 1;
+/// `kastio_send_input` button: secondary (right).
+pub const KASTIO_BUTTON_SECONDARY: u8 = 2;
+/// `kastio_send_input` button: middle.
+pub const KASTIO_BUTTON_MIDDLE: u8 = 3;
+
 /// Result of every call.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -336,6 +351,42 @@ pub unsafe extern "C" fn kastio_sink_listen(
         });
         // SAFETY: out was checked to be non-null in prepare.
         unsafe { finish(started, out) }
+    })
+}
+
+/// Sink: sends one pointer event for the source to replay on its screen.
+/// `kind` is a `KASTIO_INPUT_*`; `button` a `KASTIO_BUTTON_*` for press and
+/// release, else 0. `x` and `y` run from 0 to 65535 across the picture;
+/// `dx` and `dy` are the scroll in pixels of the picture, positive moving
+/// the view right and down, and 0 for other kinds. Fails with
+/// `KASTIO_ERR_STATE` unless streaming with a source that takes input.
+///
+/// # Safety
+///
+/// `s` must be a live session from this library.
+// SAFETY: unique kastio_ prefix, see kastio_abi_version.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn kastio_send_input(
+    s: *mut kastio_session,
+    kind: u8,
+    button: u8,
+    x: u16,
+    y: u16,
+    dx: i16,
+    dy: i16,
+) -> kastio_status {
+    guard(|| {
+        // SAFETY: the caller guarantees s is null or a live session.
+        let Some(session) = (unsafe { s.as_ref() }) else {
+            return fail(KASTIO_ERR_INVALID_ARG, "session is null");
+        };
+        let Some(pointer) = convert::pointer(kind, button, x, y, dx, dy) else {
+            return fail(KASTIO_ERR_INVALID_ARG, "unknown input kind or button");
+        };
+        match session.handle.send_input(&pointer) {
+            Ok(()) => KASTIO_OK,
+            Err(e) => fail(KASTIO_ERR_STATE, &e.to_string()),
+        }
     })
 }
 

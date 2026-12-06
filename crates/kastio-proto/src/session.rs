@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-License-Identiier: MIT OR Apache-2.0
 
 //! The session state machine (spec: "Session lifecycle", "Security",
 //! "Timing and A/V sync", "Errors and reconnection").
@@ -22,6 +22,7 @@ use crate::control::{
     Auth, Bye, Control, ErrorMessage, Hello, Keyframe, Ping, Pong, Ready, Select, Stats, Track,
     TrackStats,
 };
+use crate::input::Pointer;
 use crate::negotiate::{self, Capabilities, SelectParams};
 use crate::wire::{Flags, Header, MessageType, encode_message};
 use crate::{Nonce, PROTOCOL_VERSION, Role, SessionId, Token};
@@ -41,6 +42,9 @@ pub const KEYFRAME_INTERVAL: Duration = Duration::from_millis(500);
 
 /// Feature name that enables `stats` reports.
 pub const FEATURE_STATS: &str = "stats";
+
+/// Feature name that enables the input back-channel (spec: "Input back-channel").
+pub const FEATURE_INPUT: &str = "input";
 
 /// Spec error codes.
 pub mod code {
@@ -149,6 +153,8 @@ pub enum Event {
     },
     /// Source: the sink's latest report.
     Stats(Stats),
+    /// Source: the sink's pointer event, to replay on the shared screen.
+    Input(Pointer),
     /// The peer reported a non-fatal error.
     PeerError(ErrorMessage),
     /// The session is over.
@@ -176,6 +182,9 @@ pub enum CallError {
     /// No configuration both sides support.
     #[error("no common configuration: {0}")]
     NoConfig(String),
+    /// The peer did not list the `input` feature.
+    #[error("the peer takes no input")]
+    NoInput,
 }
 
 /// Numbers for [`Session::stats`].
@@ -263,6 +272,10 @@ pub struct Session {
     report: ReceiverReport,
     stats: SessionStats,
     stats_enabled: bool,
+    /// Both sides list [`FEATURE_INPUT`].
+    input_enabled: bool,
+    /// Sink: `seq` of the next input message.
+    input_seq: u32,
 }
 
 impl Session {
@@ -290,6 +303,8 @@ impl Session {
             report: ReceiverReport::default(),
             stats: SessionStats::default(),
             stats_enabled: false,
+            input_enabled: false,
+            input_seq: 0,
             config,
         };
         let hello = Control::Hello(Hello {
@@ -432,6 +447,7 @@ impl Session {
                 Err(e) => self.fail(code::PROTOCOL, &e.to_string()),
             },
             MessageType::Video | MessageType::Audio => self.on_media(header, payload, now),
+            MessageType::Input => self.on_input(payload),
             MessageType::Other(_) => {}
         }
     }
@@ -576,6 +592,40 @@ impl Session {
         Ok(())
     }
 
+    /// Whether both sides listed [`FEATURE_INPUT`], so the sink may send
+    /// pointer events.
+    #[must_use]
+    pub const fn input_enabled(&self) -> bool {
+        self.input_enabled
+    }
+
+    /// Sink: sends one pointer event that happened at `now`.
+    ///
+    /// # Errors
+    ///
+    /// [`CallError::State`] unless this is a streaming sink, and
+    /// [`CallError::NoInput`] unless both sides listed [`FEATURE_INPUT`].
+    pub fn send_input(&mut self, pointer: &Pointer, now: Duration) -> Result<(), CallError> {
+        if self.config.role != Role::Sink || self.state != State::Streaming {
+            return Err(CallError::State(self.state));
+        }
+        if !self.input_enabled {
+            return Err(CallError::NoInput);
+        }
+        let header = Header {
+            kind: MessageType::Input,
+            flags: Flags::NONE,
+            track: 0,
+            seq: self.input_seq,
+            pts: micros(now),
+        };
+        self.input_seq = self.input_seq.wrapping_add(1);
+        let message =
+            encode_message(&header, &pointer.encode()).map_err(|_| CallError::TooLarge)?;
+        self.control_out.push_back(message);
+        Ok(())
+    }
+
     /// Ends the session with `bye`.
     pub fn close(&mut self, reason: Option<String>) {
         if self.state == State::Closed {
@@ -651,8 +701,11 @@ impl Session {
         if hello.session != self.config.session {
             return self.fail(code::AUTH, "unknown session id");
         }
-        let has = |features: &[String]| features.iter().any(|f| f == FEATURE_STATS);
-        self.stats_enabled = has(&hello.features) && has(&self.config.features);
+        let has = |features: &[String], name: &str| features.iter().any(|f| f == name);
+        self.stats_enabled =
+            has(&hello.features, FEATURE_STATS) && has(&self.config.features, FEATURE_STATS);
+        self.input_enabled =
+            has(&hello.features, FEATURE_INPUT) && has(&self.config.features, FEATURE_INPUT);
         self.events.push_back(Event::PeerHello {
             name: hello.name.clone(),
         });
@@ -790,6 +843,18 @@ impl Session {
         let offset = peer_now - i128::from(now_us);
         if let Ok(offset_us) = i64::try_from(offset) {
             self.clock = Some(ClockSample { rtt, offset_us });
+        }
+    }
+
+    /// Passes a pointer event on to a streaming source that asked for them;
+    /// anything else, including a payload it cannot read, is skipped.
+    fn on_input(&mut self, payload: &[u8]) {
+        if self.config.role != Role::Source || self.state != State::Streaming || !self.input_enabled
+        {
+            return;
+        }
+        if let Some(pointer) = Pointer::decode(payload) {
+            self.events.push_back(Event::Input(pointer));
         }
     }
 
@@ -1686,6 +1751,137 @@ mod tests {
                 Pair::closed(&p.sink_events),
                 Some(&CloseReason::PeerBye(Some("done".into())))
             );
+        }
+    }
+
+    mod input {
+        use super::*;
+        use crate::input::{Button, PointerKind};
+
+        const TAP: Pointer = Pointer {
+            kind: PointerKind::Press(Button::Primary),
+            x: 100,
+            y: 200,
+        };
+
+        fn with_input() -> Pair {
+            let mut source = config(Role::Source);
+            let mut sink = config(Role::Sink);
+            source.features.push(FEATURE_INPUT.into());
+            sink.features.push(FEATURE_INPUT.into());
+            Pair::with(source, sink)
+        }
+
+        fn inputs(events: &[Event]) -> Vec<Pointer> {
+            events
+                .iter()
+                .filter_map(|e| match e {
+                    Event::Input(p) => Some(*p),
+                    _ => None,
+                })
+                .collect()
+        }
+
+        fn raw_input(payload: &[u8]) -> Vec<u8> {
+            let header = Header {
+                kind: MessageType::Input,
+                flags: Flags::NONE,
+                track: 0,
+                seq: 0,
+                pts: 0,
+            };
+            encode_message(&header, payload).unwrap()
+        }
+
+        #[test]
+        fn sink_input_should_reach_the_source_in_order() {
+            let mut p = with_input();
+            p.stream();
+            let release = Pointer {
+                kind: PointerKind::Release(Button::Primary),
+                ..TAP
+            };
+            p.sink.send_input(&TAP, p.now).unwrap();
+            p.sink.send_input(&release, p.now).unwrap();
+            p.pump();
+            assert_eq!(inputs(&p.source_events), [TAP, release]);
+        }
+
+        #[test]
+        fn input_should_be_enabled_only_when_both_list_it() {
+            let mut p = with_input();
+            p.pump();
+            assert!(p.sink.input_enabled() && p.source.input_enabled());
+            let mut q = Pair::new();
+            q.pump();
+            assert!(!q.sink.input_enabled());
+        }
+
+        #[test]
+        fn send_input_should_be_refused_unless_both_list_the_feature() {
+            let mut source = config(Role::Source);
+            source.features.clear();
+            let mut sink = config(Role::Sink);
+            sink.features.push(FEATURE_INPUT.into());
+            let mut p = Pair::with(source, sink);
+            p.stream();
+            assert_eq!(p.sink.send_input(&TAP, p.now), Err(CallError::NoInput));
+        }
+
+        #[test]
+        fn send_input_should_be_refused_before_streaming() {
+            let mut p = with_input();
+            p.pump();
+            assert_eq!(
+                p.sink.send_input(&TAP, p.now),
+                Err(CallError::State(State::Negotiating))
+            );
+        }
+
+        #[test]
+        fn source_should_not_send_input() {
+            let mut p = with_input();
+            p.stream();
+            assert_eq!(
+                p.source.send_input(&TAP, p.now),
+                Err(CallError::State(State::Streaming))
+            );
+        }
+
+        #[test]
+        fn source_without_the_feature_should_skip_input() {
+            let mut p = Pair::new();
+            p.stream();
+            p.source.handle_input(&raw_input(&TAP.encode()), p.now);
+            p.pump();
+            assert!(inputs(&p.source_events).is_empty());
+            assert_eq!(p.source.state(), State::Streaming);
+        }
+
+        #[test]
+        fn unreadable_input_should_be_skipped_without_closing() {
+            let mut p = with_input();
+            p.stream();
+            p.source.handle_input(&raw_input(&[9; 10]), p.now);
+            p.source.handle_input(&raw_input(&[1, 0]), p.now);
+            p.pump();
+            assert!(inputs(&p.source_events).is_empty());
+            assert_eq!(p.source.state(), State::Streaming);
+        }
+
+        #[test]
+        fn input_seq_should_count_from_zero() {
+            let mut p = with_input();
+            p.stream();
+            while p.sink.poll_transmit(p.now).is_some() {}
+            p.sink.send_input(&TAP, p.now).unwrap();
+            p.sink.send_input(&TAP, p.now).unwrap();
+            let seqs: Vec<u32> = core::iter::from_fn(|| p.sink.poll_transmit(p.now))
+                .filter_map(|m| Header::decode(&m).ok().map(|(h, _)| (h.kind, h.seq)))
+                .filter(|(kind, _)| *kind == MessageType::Input)
+                .map(|(_, seq)| seq)
+                .collect();
+            assert_eq!(seqs, [0, 1]);
         }
     }
 

@@ -365,6 +365,46 @@
       },
       "hex": "020202000000000000000000000f42401190",
       "name": "audio-config"
+    },
+    {
+      "description": "primary button pressed near the top left, input seq 0",
+      "header": {
+        "flags": 0,
+        "pts": 1250000,
+        "seq": 0,
+        "track": 0,
+        "type": 3
+      },
+      "hex": "030000000000000000000000001312d002011000080000000000",
+      "name": "input-press",
+      "pointer": {
+        "button": 1,
+        "dx": 0,
+        "dy": 0,
+        "kind": 2,
+        "x": 4096,
+        "y": 2048
+      }
+    },
+    {
+      "description": "scroll up by 120 and right by 8 pixels at the centre, input seq 1",
+      "header": {
+        "flags": 0,
+        "pts": 1250000,
+        "seq": 1,
+        "track": 0,
+        "type": 3
+      },
+      "hex": "030000000000000100000000001312d00400800080000008ff88",
+      "name": "input-scroll",
+      "pointer": {
+        "button": 0,
+        "dx": 8,
+        "dy": -120,
+        "kind": 4,
+        "x": 32768,
+        "y": 32768
+      }
     }
   ],
   "protocolVersion": "0.1",
@@ -428,6 +468,18 @@
       "expect": "accept",
       "hex": "00f800ff0000000000000000000000007b2274223a226b65796672616d65222c22747261636b223a317d",
       "name": "reserved-bits"
+    },
+    {
+      "description": "input message with a 9-byte payload",
+      "expect": "skip",
+      "hex": "03000000000000000000000000000000010000000000000000",
+      "name": "input-short"
+    },
+    {
+      "description": "input message of kind 9",
+      "expect": "skip",
+      "hex": "0300000000000000000000000000000009000000000000000000",
+      "name": "input-unknown-kind"
     }
   ],
   "sessions": [
