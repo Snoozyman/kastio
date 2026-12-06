@@ -59,3 +59,7 @@ wayland-protocols-plasma = { version = "=0.3.12", features = ["client"] }
 
 [lints]
 workspace = true
+
+# kastio.exe's icon (build.rs, windows/kastio.rc).
+[target.'cfg(windows)'.build-dependencies]
+embed-resource = "=3.0.12"

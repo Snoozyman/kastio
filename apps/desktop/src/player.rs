@@ -124,6 +124,8 @@ impl ApplicationHandler<Status> for App {
         let attributes = Window::default_attributes()
             .with_title("Kastio · casting")
             .with_inner_size(LogicalSize::new(1280.0, 720.0));
+        #[cfg(windows)]
+        let attributes = attributes.with_window_icon(crate::tray::window_icon());
         let window = match event_loop.create_window(attributes) {
             Ok(w) => Arc::new(w),
             Err(e) => {

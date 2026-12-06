@@ -1,0 +1,3 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// kastio.exe's icon, embedded by build.rs; rendered by apps/assets/render.sh.
+1 ICON "kastio.ico"
