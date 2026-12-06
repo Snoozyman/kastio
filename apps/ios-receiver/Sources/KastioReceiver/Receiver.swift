@@ -107,6 +107,16 @@ final class Receiver {
         return kastio_sink_ready(session, selectId)
     }
 
+    /// Sends one pointer event (spec: "Input back-channel"); `x` and `y` run
+    /// from 0 to 65535 across the picture. Refused, and nothing is sent,
+    /// unless streaming to a computer that takes input.
+    @discardableResult
+    func sendInput(kind: Int32, button: Int32 = 0, x: UInt16, y: UInt16,
+                   dx: Int16 = 0, dy: Int16 = 0) -> kastio_status {
+        guard let session = session else { return KASTIO_ERR_STATE }
+        return kastio_send_input(session, UInt8(kind), UInt8(button), x, y, dx, dy)
+    }
+
     /// The numbers the next `stats` message carries to the source.
     func report(bufferMs: UInt32, decodeMs: UInt32, latencyMs: UInt32) {
         guard let session = session else { return }

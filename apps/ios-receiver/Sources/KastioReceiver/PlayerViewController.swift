@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+import AVFoundation
 import CKastio
 import UIKit
 
 /// Full-screen player: listens with the USB profile, plays what the computer
-/// casts and reports latency back. A tap shows or hides the status line.
+/// casts and reports latency back. While streaming, touches work the
+/// computer's pointer (see "Input"); a three-finger tap shows or hides the
+/// status line, as does a tap while nothing streams.
 ///
 /// Timing follows the spec's "Timing and A/V sync": audio is released at its
 /// render time and is the master clock; a picture is shown when the audio
@@ -47,6 +50,12 @@ final class PlayerViewController: UIViewController, ReceiverDelegate {
     private let waiting = UILabel()
     private var state: Int32 = -1
     private var videoSize = "-"
+    /// The picture's size in the select in force, which input positions span.
+    private var pictureSize = CGSize.zero
+    /// Where the last pan was, in view points, for the next scroll step.
+    private var lastPan = CGPoint.zero
+    /// Whether a drag pressed the button, so its end releases it.
+    private var dragging = false
     private var listenError: String?
     private var lastError = ""
     private var line = ""
@@ -89,7 +98,7 @@ final class PlayerViewController: UIViewController, ReceiverDelegate {
             status.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -12),
             status.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -12),
         ])
-        view.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(toggleStatus)))
+        addInputGestures()
 
         receiver.delegate = self
         startListening()
@@ -108,6 +117,136 @@ final class PlayerViewController: UIViewController, ReceiverDelegate {
 
     @objc private func toggleStatus() {
         status.isHidden.toggle()
+    }
+
+    // MARK: - Input (main)
+
+    /// Touches become the computer's pointer: a tap clicks, a long press
+    /// right-clicks, a one-finger drag holds the button down while it moves,
+    /// and a two-finger drag scrolls. Positions are taken inside the picture
+    /// as drawn (letterboxed), so they match what the computer shows.
+    private func addInputGestures() {
+        let statusTap = UITapGestureRecognizer(target: self, action: #selector(toggleStatus))
+        statusTap.numberOfTouchesRequired = 3
+        view.addGestureRecognizer(statusTap)
+
+        let tap = UITapGestureRecognizer(target: self, action: #selector(tapped(_:)))
+        view.addGestureRecognizer(tap)
+
+        let hold = UILongPressGestureRecognizer(target: self, action: #selector(held(_:)))
+        view.addGestureRecognizer(hold)
+
+        let drag = UIPanGestureRecognizer(target: self, action: #selector(dragged(_:)))
+        drag.minimumNumberOfTouches = 1
+        drag.maximumNumberOfTouches = 1
+        view.addGestureRecognizer(drag)
+
+        let scroll = UIPanGestureRecognizer(target: self, action: #selector(scrolled(_:)))
+        scroll.minimumNumberOfTouches = 2
+        scroll.maximumNumberOfTouches = 2
+        view.addGestureRecognizer(scroll)
+
+        // A tap waits until it is clearly not a long press or a drag.
+        tap.require(toFail: hold)
+        tap.require(toFail: statusTap)
+    }
+
+    private var streaming: Bool { state == KASTIO_STATE_STREAMING }
+
+    /// The rectangle the picture fills in the view.
+    private var pictureRect: CGRect {
+        guard pictureSize.width > 0, pictureSize.height > 0 else { return .zero }
+        return AVMakeRect(aspectRatio: pictureSize, insideRect: view.bounds)
+    }
+
+    /// `point` as a position across the picture, 0 to 65535 on each axis;
+    /// `nil` outside it unless `clamp`, which pulls it to the nearest edge.
+    private func position(_ point: CGPoint, clamp: Bool = false) -> (UInt16, UInt16)? {
+        let rect = pictureRect
+        guard rect.width > 0, rect.height > 0 else { return nil }
+        if !clamp && !rect.contains(point) { return nil }
+        func along(_ v: CGFloat, _ start: CGFloat, _ size: CGFloat) -> UInt16 {
+            let scaled = ((v - start) / size * 65536).rounded(.down)
+            return UInt16(min(max(scaled, 0), 65535))
+        }
+        return (along(point.x, rect.minX, rect.width), along(point.y, rect.minY, rect.height))
+    }
+
+    private func click(at point: CGPoint, button: Int32) {
+        guard let (x, y) = position(point) else { return }
+        receiver.sendInput(kind: KASTIO_INPUT_MOVE, x: x, y: y)
+        receiver.sendInput(kind: KASTIO_INPUT_PRESS, button: button, x: x, y: y)
+        receiver.sendInput(kind: KASTIO_INPUT_RELEASE, button: button, x: x, y: y)
+    }
+
+    @objc private func tapped(_ gesture: UITapGestureRecognizer) {
+        guard streaming else { return toggleStatus() }
+        click(at: gesture.location(in: view), button: KASTIO_BUTTON_PRIMARY)
+    }
+
+    @objc private func held(_ gesture: UILongPressGestureRecognizer) {
+        guard streaming, gesture.state == .began else { return }
+        click(at: gesture.location(in: view), button: KASTIO_BUTTON_SECONDARY)
+    }
+
+    @objc private func dragged(_ gesture: UIPanGestureRecognizer) {
+        guard streaming else { return }
+        let point = gesture.location(in: view)
+        switch gesture.state {
+        case .began:
+            // The drag starts where the finger first landed, before it moved
+            // far enough to count as a drag.
+            let start = CGPoint(x: point.x - gesture.translation(in: view).x,
+                                y: point.y - gesture.translation(in: view).y)
+            // A drag that starts outside the picture does nothing.
+            guard let (x, y) = position(start) else { return }
+            dragging = true
+            receiver.sendInput(kind: KASTIO_INPUT_MOVE, x: x, y: y)
+            receiver.sendInput(kind: KASTIO_INPUT_PRESS, button: KASTIO_BUTTON_PRIMARY, x: x, y: y)
+            if let (x, y) = position(point, clamp: true) {
+                receiver.sendInput(kind: KASTIO_INPUT_MOVE, x: x, y: y)
+            }
+        case .changed:
+            if dragging, let (x, y) = position(point, clamp: true) {
+                receiver.sendInput(kind: KASTIO_INPUT_MOVE, x: x, y: y)
+            }
+        case .ended, .cancelled, .failed:
+            guard dragging else { return }
+            dragging = false
+            if let (x, y) = position(point, clamp: true) {
+                receiver.sendInput(kind: KASTIO_INPUT_RELEASE, button: KASTIO_BUTTON_PRIMARY,
+                                   x: x, y: y)
+            }
+        default:
+            break
+        }
+    }
+
+    @objc private func scrolled(_ gesture: UIPanGestureRecognizer) {
+        guard streaming else { return }
+        let point = gesture.location(in: view)
+        switch gesture.state {
+        case .began:
+            lastPan = gesture.translation(in: view)
+        case .changed:
+            let moved = gesture.translation(in: view)
+            let rect = pictureRect
+            guard rect.width > 0, let (x, y) = position(point, clamp: true) else { return }
+            // Fingers moving up move the view down, as on a touch screen;
+            // points become pixels of the picture.
+            let toPixels = pictureSize.width / rect.width
+            let dx = -(moved.x - lastPan.x) * toPixels
+            let dy = -(moved.y - lastPan.y) * toPixels
+            let clampPixels = { (v: CGFloat) in Int16(max(min(v.rounded(), 32767), -32768)) }
+            let (sx, sy) = (clampPixels(dx), clampPixels(dy))
+            // Movements under a pixel add up until they make one.
+            if sx != 0 || sy != 0 {
+                lastPan = moved
+                receiver.sendInput(kind: KASTIO_INPUT_SCROLL, x: x, y: y, dx: sx, dy: sy)
+            }
+        default:
+            break
+        }
     }
 
     private func startListening() {
@@ -196,8 +335,13 @@ final class PlayerViewController: UIViewController, ReceiverDelegate {
                 DispatchQueue.main.async { self.lastError = "ready refused (\(status.rawValue))" }
             }
         }
+        let width = (videoTrack?["width"] as? NSNumber)?.doubleValue ?? 0
+        let height = (videoTrack?["height"] as? NSNumber)?.doubleValue ?? 0
         let size = videoTrack.map { "\($0["width"] ?? "?")x\($0["height"] ?? "?")" } ?? "-"
-        DispatchQueue.main.async { self.videoSize = size }
+        DispatchQueue.main.async {
+            self.videoSize = size
+            self.pictureSize = CGSize(width: width, height: height)
+        }
     }
 
     func receiver(_ receiver: Receiver, didReceive frame: Frame) {
