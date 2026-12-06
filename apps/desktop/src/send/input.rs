@@ -104,10 +104,6 @@ pub fn available() -> bool {
 type Queued = (Pointer, (u32, u32));
 
 /// Replays pointer events on one screen until dropped.
-#[cfg_attr(
-    not(target_os = "linux"),
-    expect(dead_code, reason = "only Linux replays input yet")
-)]
 pub struct Replayer {
     events: std::sync::mpsc::Sender<Queued>,
 }
