@@ -29,3 +29,9 @@ rsvg-convert -w 1024 -h 1024 "$here/icon-macos.svg" -o "$apps/desktop/macos/AppI
 # rounds the corners itself.
 rsvg-convert -w 1024 -h 1024 "$here/icon.svg" -o "$tmp/ios.png"
 magick "$tmp/ios.png" -background "#22C1AC" -alpha remove -alpha off "$apps/ios-receiver/AppIcon.png"
+# Windows: kastio.exe's icon, every size Explorer and the taskbar pick from.
+for size in 16 24 32 48 64 128 256; do
+    rsvg-convert -w "$size" -h "$size" "$here/icon.svg" -o "$tmp/ico-$size.png"
+done
+magick "$tmp"/ico-16.png "$tmp"/ico-24.png "$tmp"/ico-32.png "$tmp"/ico-48.png \
+    "$tmp"/ico-64.png "$tmp"/ico-128.png "$tmp"/ico-256.png "$apps/desktop/windows/kastio.ico"

@@ -394,6 +394,8 @@ impl ApplicationHandler for App {
             use winit::platform::wayland::WindowAttributesExtWayland;
             WindowAttributesExtWayland::with_name(attributes, "kastio", "kastio")
         };
+        #[cfg(windows)]
+        let attributes = attributes.with_window_icon(crate::tray::window_icon());
         let window = match event_loop.create_window(attributes) {
             Ok(w) => Arc::new(w),
             Err(e) => {

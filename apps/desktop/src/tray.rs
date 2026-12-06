@@ -25,6 +25,16 @@ const ICON_RGBA: &[u8] = include_bytes!("../assets/tray-template-44.rgba");
 #[cfg(target_os = "macos")]
 const ICON_SIZE: u32 = 44;
 
+/// The icon for a window's title bar and taskbar button on Windows: the
+/// tray's image. Elsewhere the desktop finds it from the app's own files.
+#[cfg(windows)]
+#[must_use]
+pub fn window_icon() -> Option<winit::window::Icon> {
+    winit::window::Icon::from_rgba(ICON_RGBA.to_vec(), ICON_SIZE, ICON_SIZE)
+        .map_err(|e| log::warn!("kastio: no window icon: {e}"))
+        .ok()
+}
+
 /// What the user picked in the tray menu.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Action {
