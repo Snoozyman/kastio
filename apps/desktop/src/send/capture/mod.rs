@@ -14,6 +14,8 @@
 
 #[cfg(target_os = "linux")]
 mod kwin;
+#[cfg(all(test, target_os = "linux"))]
+pub use kwin::VirtualOutput as VirtualOutputForTest;
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "macos")]
@@ -214,6 +216,26 @@ pub enum CaptureError {
     NoExtend,
 }
 
+/// The part of the desktop a capture shows, in the desktop's logical
+/// coordinates (scaled pixels).
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(
+    not(target_os = "linux"),
+    expect(dead_code, reason = "only Linux reports where the screen is")
+)]
+pub enum ScreenArea {
+    /// A display Kastio added, by the name it gave it; the compositor may
+    /// place and scale it, and the user may move it.
+    Output(String),
+    /// A screen at a fixed place.
+    Rect {
+        x: i32,
+        y: i32,
+        width: u32,
+        height: u32,
+    },
+}
+
 /// Closes the OS's sharing session.
 type Close = std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>>;
 
@@ -233,6 +255,9 @@ pub struct Capture {
     negotiated: Receiver<(u32, u32)>,
     /// A token that shares the same screen next time without asking.
     pub restore_token: Option<String>,
+    /// Where the shared screen sits on the desktop, for replaying the
+    /// sink's pointer; `None` where the OS does not say.
+    pub area: Option<ScreenArea>,
     /// Ends the sharing session, where the OS has one.
     close: Option<Close>,
 }

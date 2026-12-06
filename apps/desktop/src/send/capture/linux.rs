@@ -20,7 +20,7 @@ use pw::spa;
 use super::super::default_sink::DefaultSink;
 use super::kwin::VirtualOutput;
 use super::{
-    AUDIO_CHANNELS, AUDIO_RATE, AudioChunk, Capture, CaptureError, PixelFormat, Screen,
+    AUDIO_CHANNELS, AUDIO_RATE, AudioChunk, Capture, CaptureError, PixelFormat, Screen, ScreenArea,
     ScreenFrame, Sound, SoundSetup,
 };
 use spa::param::format::{FormatProperties, MediaSubtype, MediaType};
@@ -139,6 +139,19 @@ pub async fn start(
         .size()
         .and_then(|(w, h)| Some((u32::try_from(w).ok()?, u32::try_from(h).ok()?)));
     let restore_token = streams.restore_token().map(str::to_owned);
+    // Where the stream sits on the desktop, so input lands on it; the
+    // portal reports both for a monitor in logical pixels.
+    let area = stream
+        .position()
+        .zip(stream.size())
+        .and_then(|((x, y), (w, h))| {
+            Some(ScreenArea::Rect {
+                x,
+                y,
+                width: u32::try_from(w).ok()?,
+                height: u32::try_from(h).ok()?,
+            })
+        });
     let fd = proxy.open_pipe_wire_remote(&session).await?;
     let Started {
         running,
@@ -169,6 +182,7 @@ pub async fn start(
         reported_size: size,
         negotiated,
         restore_token,
+        area,
     })
 }
 
@@ -181,6 +195,7 @@ async fn start_sized(
     device: &str,
 ) -> Result<Capture, CaptureError> {
     let name = format!("{device} (Kastio)");
+    let display_name = name.clone();
     let output = tokio::task::spawn_blocking(move || VirtualOutput::create(&name, size.0, size.1))
         .await
         .map_err(|e| CaptureError::PipeWire(e.to_string()))?
@@ -209,6 +224,7 @@ async fn start_sized(
         reported_size: Some(size),
         negotiated,
         restore_token: None,
+        area: Some(ScreenArea::Output(display_name)),
     })
 }
 

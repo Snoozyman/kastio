@@ -24,6 +24,7 @@ mod capture;
 mod default_sink;
 mod encode;
 mod hwenc;
+mod input;
 pub mod quality;
 pub mod saved;
 pub mod stop;
@@ -40,7 +41,7 @@ use kastio_discovery::search::{self, Device, DeviceKind};
 use kastio_discovery::ssap::{self, SsapClient};
 use kastio_proto::control::{AudioCapability, Track, VideoCapability};
 use kastio_proto::negotiate::Capabilities;
-use kastio_proto::session::FEATURE_STATS;
+use kastio_proto::session::{FEATURE_INPUT, FEATURE_STATS};
 use kastio_proto::{Config, Event, Flags, Role, State};
 use kastio_proto::{usb_session, usb_token};
 use kastio_transport::{Handle, now, random_nonce, random_session_id, random_token, uri};
@@ -415,6 +416,16 @@ async fn cast(args: Args) -> Result {
         DeviceKind::LgTv => tv_frame(resolution, screen),
         DeviceKind::KastioSink | DeviceKind::UsbIpad => sink_frame(resolution, screen),
     };
+    // The sink may work the shared screen's pointer, where it can be replayed.
+    let replayer = capture
+        .area
+        .clone()
+        .filter(|_| input::available())
+        .and_then(|area| {
+            input::Replayer::start(area)
+                .map_err(|e| log::info!("cast: no input from the device: {e}"))
+                .ok()
+        });
     let bitrate = bitrate_limits(frame, fps);
     log::info!(
         "cast: offering {}x{} at {fps} fps (chose {}; screen {:?}), up to {} kbit/s",
@@ -440,7 +451,11 @@ async fn cast(args: Args) -> Result {
         session: session.clone(),
         nonce: random_nonce().map_err(|e| e.to_string())?,
         capabilities: capabilities(frame, fps, sound.sound != Sound::Off),
-        features: vec![FEATURE_STATS.into()],
+        features: if replayer.is_some() {
+            vec![FEATURE_STATS.into(), FEATURE_INPUT.into()]
+        } else {
+            vec![FEATURE_STATS.into()]
+        },
         bitrate,
         audio_bitrate: AUDIO_BITRATE,
         target_delay_ms: if ipad {
@@ -481,7 +496,14 @@ async fn cast(args: Args) -> Result {
     let (audio_control, audio_thread) = spawn("kastio-audio", source.clone(), move |c, s| {
         audio_loop(&chunks, &c, &s);
     })?;
-    let ended = follow(&source, &mut events, &video_control, &audio_control).await;
+    let ended = follow(
+        &source,
+        &mut events,
+        &video_control,
+        &audio_control,
+        replayer.as_ref(),
+    )
+    .await;
     drop(video_control);
     drop(audio_control);
     capture.close().await;
@@ -515,8 +537,11 @@ async fn follow(
     events: &mut kastio_transport::Events,
     video: &Sender<VideoControl>,
     audio: &Sender<AudioControl>,
+    replayer: Option<&input::Replayer>,
 ) -> Result {
     let mut video_track = None;
+    // The picture size in the select in force, which input positions span.
+    let mut picture = None;
     // The core refuses frames until the sink is ready, so the encoders start
     // only once the session streams; a mid-session select applies at once.
     let mut streaming = false;
@@ -536,6 +561,7 @@ async fn follow(
                 }
                 Some(Event::PeerHello { name }) => log::info!("cast: {name} connected"),
                 Some(Event::Select(select)) => {
+                    picture = picture_size(&select).or(picture);
                     if streaming {
                         video_track = start_encoders(&select, video, audio);
                     } else {
@@ -547,6 +573,11 @@ async fn follow(
                 }
                 Some(Event::Bitrate { track, bits_per_second }) if Some(track) == video_track => {
                     let _ = video.send(VideoControl::Bitrate(bits_per_second));
+                }
+                Some(Event::Input(pointer)) => {
+                    if let (Some(r), Some(size)) = (replayer, picture) {
+                        r.replay(pointer, size);
+                    }
                 }
                 Some(Event::PeerError(e)) => log::warn!("cast: the TV reported {e:?}"),
                 Some(Event::Closed(reason)) => {
@@ -570,6 +601,14 @@ async fn follow(
     source.close(Some("the desktop stopped casting".into()));
     tokio::time::sleep(BYE_GRACE).await;
     Ok(())
+}
+
+/// The video track's size in a `select`.
+fn picture_size(select: &kastio_proto::control::Select) -> Option<(u32, u32)> {
+    select.tracks.iter().find_map(|t| match t {
+        Track::Video(v) => Some((v.width, v.height)),
+        Track::Audio(_) => None,
+    })
 }
 
 /// Hands a `select` to the encoder threads; returns the video track id.
