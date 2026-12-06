@@ -206,6 +206,7 @@ pub async fn start(
         reported_size: Some(size),
         negotiated,
         restore_token: None,
+        area: None,
         close: None,
     })
 }

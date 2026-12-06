@@ -373,6 +373,7 @@ pub async fn start(
         reported_size: None,
         negotiated,
         restore_token: None,
+        area: None,
         close: None,
     })
 }
