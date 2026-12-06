@@ -537,3 +537,27 @@ fn sink_report_on_null_session_should_be_invalid_arg() {
     let status = unsafe { kastio_sink_report(null_mut(), 0, 0, 0) };
     assert_eq!(status, KASTIO_ERR_INVALID_ARG);
 }
+
+#[test]
+fn send_input_should_refuse_a_null_session() {
+    // SAFETY: a null session is allowed and refused.
+    let status = unsafe { kastio_send_input(null_mut(), KASTIO_INPUT_MOVE, 0, 0, 0, 0, 0) };
+    assert_eq!(status, KASTIO_ERR_INVALID_ARG);
+}
+
+#[test]
+fn pointer_should_read_every_kind_and_refuse_unknown_ones() {
+    use kastio_proto::{Button, PointerKind};
+    let press = convert::pointer(KASTIO_INPUT_PRESS, KASTIO_BUTTON_SECONDARY, 1, 2, 0, 0);
+    assert_eq!(
+        press.map(|p| (p.kind, p.x, p.y)),
+        Some((PointerKind::Press(Button::Secondary), 1, 2))
+    );
+    let scroll = convert::pointer(KASTIO_INPUT_SCROLL, 0, 0, 0, -3, 40);
+    assert_eq!(
+        scroll.map(|p| p.kind),
+        Some(PointerKind::Scroll { dx: -3, dy: 40 })
+    );
+    assert_eq!(convert::pointer(9, 0, 0, 0, 0, 0), None);
+    assert_eq!(convert::pointer(KASTIO_INPUT_PRESS, 0, 0, 0, 0, 0), None);
+}

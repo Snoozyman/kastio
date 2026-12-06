@@ -73,6 +73,41 @@
 #define KASTIO_FLAG_CONFIG 2
 
 /**
+ * `kastio_send_input` kind: the pointer moved.
+ */
+#define KASTIO_INPUT_MOVE 1
+
+/**
+ * `kastio_send_input` kind: a button went down.
+ */
+#define KASTIO_INPUT_PRESS 2
+
+/**
+ * `kastio_send_input` kind: a button came up.
+ */
+#define KASTIO_INPUT_RELEASE 3
+
+/**
+ * `kastio_send_input` kind: scrolled by `dx`, `dy`.
+ */
+#define KASTIO_INPUT_SCROLL 4
+
+/**
+ * `kastio_send_input` button: primary (left).
+ */
+#define KASTIO_BUTTON_PRIMARY 1
+
+/**
+ * `kastio_send_input` button: secondary (right).
+ */
+#define KASTIO_BUTTON_SECONDARY 2
+
+/**
+ * `kastio_send_input` button: middle.
+ */
+#define KASTIO_BUTTON_MIDDLE 3
+
+/**
  * Result of every call.
  */
 typedef enum {
@@ -349,6 +384,26 @@ kastio_status kastio_sink_listen(const kastio_config *cfg,
                                  const kastio_callbacks *cb,
                                  bool loopback_only,
                                  kastio_session **out);
+
+/**
+ * Sink: sends one pointer event for the source to replay on its screen.
+ * `kind` is a `KASTIO_INPUT_*`; `button` a `KASTIO_BUTTON_*` for press and
+ * release, else 0. `x` and `y` run from 0 to 65535 across the picture;
+ * `dx` and `dy` are the scroll in pixels of the picture, positive moving
+ * the view right and down, and 0 for other kinds. Fails with
+ * `KASTIO_ERR_STATE` unless streaming with a source that takes input.
+ *
+ * # Safety
+ *
+ * `s` must be a live session from this library.
+ */
+kastio_status kastio_send_input(kastio_session *s,
+                                uint8_t kind,
+                                uint8_t button,
+                                uint16_t x,
+                                uint16_t y,
+                                int16_t dx,
+                                int16_t dy);
 
 /**
  * Sink: decoders are set up for `select_id` (from `on_select`).

@@ -19,6 +19,8 @@ pub enum MessageType {
     Video,
     /// `0x02`: one encoded audio frame.
     Audio,
+    /// `0x03`: one pointer event from the sink (spec: "Input back-channel").
+    Input,
     /// Any other value. Receivers skip these messages.
     Other(u8),
 }
@@ -31,6 +33,7 @@ impl MessageType {
             0x00 => Self::Control,
             0x01 => Self::Video,
             0x02 => Self::Audio,
+            0x03 => Self::Input,
             other => Self::Other(other),
         }
     }
@@ -42,6 +45,7 @@ impl MessageType {
             Self::Control => 0x00,
             Self::Video => 0x01,
             Self::Audio => 0x02,
+            Self::Input => 0x03,
             Self::Other(byte) => byte,
         }
     }

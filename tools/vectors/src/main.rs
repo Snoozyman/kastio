@@ -19,8 +19,8 @@ use kastio_proto::negotiate::Capabilities;
 use kastio_proto::session::FEATURE_STATS;
 use kastio_proto::wire::encode_message;
 use kastio_proto::{
-    Config, Control, Event, Flags, Header, MessageType, Nonce, Role, Session, SessionId, Token,
-    Transcript,
+    Button, Config, Control, Event, Flags, Header, MessageType, Nonce, Pointer, PointerKind, Role,
+    Session, SessionId, Token, Transcript,
 };
 use serde_json::{Value, json};
 
@@ -228,7 +228,64 @@ fn messages() -> Result<Vec<Value>> {
             "hex": hex(&encode_message(&header, payload)?),
         }));
     }
+    let inputs = [
+        (
+            "input-press",
+            "primary button pressed near the top left, input seq 0",
+            0,
+            Pointer {
+                kind: PointerKind::Press(Button::Primary),
+                x: 4096,
+                y: 2048,
+            },
+        ),
+        (
+            "input-scroll",
+            "scroll up by 120 and right by 8 pixels at the centre, input seq 1",
+            1,
+            Pointer {
+                kind: PointerKind::Scroll { dx: 8, dy: -120 },
+                x: 32768,
+                y: 32768,
+            },
+        ),
+    ];
+    for (name, description, seq, pointer) in inputs {
+        let header = Header {
+            kind: MessageType::Input,
+            flags: Flags::NONE,
+            track: 0,
+            seq,
+            pts: 1_250_000,
+        };
+        out.push(json!({
+            "name": name,
+            "description": description,
+            "header": header_json(&header),
+            "pointer": pointer_json(&pointer),
+            "hex": hex(&encode_message(&header, &pointer.encode())?),
+        }));
+    }
     Ok(out)
+}
+
+/// The payload's fields as the spec names them.
+fn pointer_json(p: &Pointer) -> Value {
+    let (kind, button, dx, dy) = match p.kind {
+        PointerKind::Move => (1, 0, 0, 0),
+        PointerKind::Press(b) => (2, button_byte(b), 0, 0),
+        PointerKind::Release(b) => (3, button_byte(b), 0, 0),
+        PointerKind::Scroll { dx, dy } => (4, 0, dx, dy),
+    };
+    json!({ "kind": kind, "button": button, "x": p.x, "y": p.y, "dx": dx, "dy": dy })
+}
+
+const fn button_byte(b: Button) -> u8 {
+    match b {
+        Button::Primary => 1,
+        Button::Secondary => 2,
+        Button::Middle => 3,
+    }
 }
 
 /// Inputs a receiver must reject, or skip, as stated in `expect`.
@@ -305,6 +362,30 @@ fn rejected() -> Result<Vec<Value>> {
                 m[3] = 0xff;
                 m
             },
+        ),
+        (
+            "input-short",
+            "input message with a 9-byte payload",
+            "skip",
+            encode_message(
+                &Header {
+                    kind: MessageType::Input,
+                    ..Header::control()
+                },
+                &[1, 0, 0, 0, 0, 0, 0, 0, 0],
+            )?,
+        ),
+        (
+            "input-unknown-kind",
+            "input message of kind 9",
+            "skip",
+            encode_message(
+                &Header {
+                    kind: MessageType::Input,
+                    ..Header::control()
+                },
+                &[9, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+            )?,
         ),
     ];
     Ok(cases

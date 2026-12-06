@@ -7,9 +7,10 @@ use std::mem::{MaybeUninit, size_of};
 
 use kastio_proto::congestion::BitrateLimits;
 use kastio_proto::control::{AudioCapability, MAX_NAME_CHARS, VideoCapability};
+use kastio_proto::input::INPUT_LEN;
 use kastio_proto::negotiate::Capabilities;
-use kastio_proto::session::{FEATURE_STATS, SessionStats};
-use kastio_proto::{Config, Role, SessionId, Token};
+use kastio_proto::session::{FEATURE_INPUT, FEATURE_STATS, SessionStats};
+use kastio_proto::{Config, Pointer, Role, SessionId, Token};
 use serde::Deserialize;
 
 use crate::error::fail;
@@ -165,7 +166,11 @@ pub(crate) fn session_config(c: &kastio_config, role: Role) -> Result<Config, ka
         session,
         nonce,
         capabilities,
-        features: vec![FEATURE_STATS.to_owned()],
+        // A sink may send input; a C source has no way to replay it yet.
+        features: match role {
+            Role::Sink => vec![FEATURE_STATS.to_owned(), FEATURE_INPUT.to_owned()],
+            Role::Source => vec![FEATURE_STATS.to_owned()],
+        },
         bitrate: BitrateLimits {
             start: or(c.start_bitrate, defaults.start),
             min: or(c.min_bitrate, defaults.min),
@@ -190,4 +195,17 @@ pub(crate) fn stats(s: &SessionStats, port: u16) -> kastio_stats {
         frames_received: s.frames_received,
         bound_port: port,
     }
+}
+
+/// A pointer event from `kastio_send_input`'s arguments, read as the wire
+/// payload would be; `None` for a kind or button the protocol does not know.
+pub(crate) fn pointer(kind: u8, button: u8, x: u16, y: u16, dx: i16, dy: i16) -> Option<Pointer> {
+    let mut payload = [0; INPUT_LEN];
+    payload[0] = kind;
+    payload[1] = button;
+    payload[2..4].copy_from_slice(&x.to_be_bytes());
+    payload[4..6].copy_from_slice(&y.to_be_bytes());
+    payload[6..8].copy_from_slice(&dx.to_be_bytes());
+    payload[8..10].copy_from_slice(&dy.to_be_bytes());
+    Pointer::decode(&payload)
 }

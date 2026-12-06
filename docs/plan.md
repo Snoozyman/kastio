@@ -127,6 +127,16 @@ The desktop sender extends the Linux desktop to an iPad over the USB cable, the 
 - **Gate:** with the iPad plugged in and paired, `kastio cast` to it on KDE Wayland adds a display the iPad's shape; windows dragged onto it play on the iPad with sound, and the latency the iPad reports holds flat for 10 minutes.
 - **I4 result (2026-12-05):** passed on the iPad Air 1 with KDE Plasma 6.8: the cast adds a 1440x1080 display, windows dragged onto it play at 60 fps, and the user reports it works well in use. Left open, not blocking: sound about 60 to 100 ms behind the picture over USB (a smaller audio queue would fix it), and the picture sent at 1440x1072 rather than 1440x1080.
 
+### Scope change: iPad touch controls the desktop (approved 2026-12-06)
+
+The iPad's touch screen works the desktop's pointer on the screen it shows, over the input back-channel the spec reserved (now spec "Input back-channel").
+
+- **Wire:** message type `0x03`, gated by the `input` feature in both `hello`s, 10-byte pointer events (move, press, release, scroll) with positions from 0 to 65535 across the picture (decided 2026-12-06: pointer events, not raw touches). Golden vectors `input-press`, `input-scroll`, `input-short`, `input-unknown-kind`.
+- **Core and C ABI:** `Session::send_input` (sink) and `Event::Input` (source); `kastio_send_input` plus `KASTIO_INPUT_*` and `KASTIO_BUTTON_*` constants, added without changing existing calls. A C sink lists `input`; a C source does not, as Android cannot replay input.
+- **iPad:** UIKit gestures become pointer events: a tap clicks, a long press right-clicks, a one-finger pan drags with the primary button, a two-finger pan scrolls. Positions are taken inside the picture's letterboxed rectangle; touches outside it are dropped.
+- **Desktop, Linux first (decided 2026-12-06):** on KDE Plasma through KWin's `org_kde_kwin_fake_input` (from `wayland-protocols-plasma`, already a dependency), which moves the pointer to absolute positions in the desktop's logical coordinates. It works for both the added display (KWin's own screencast protocol, where the portal has no stream to aim at) and a mirrored screen, and asks nothing. The source lists `input` only when KWin offers the protocol. The screen's place and logical size come from `xdg-output`. Other desktops, Windows and macOS follow later.
+- **Phases:** T1 protocol, core and C ABI (gate: `cargo xtask check`, vectors regenerated); T2 desktop replay on KDE; T3 iPad gestures. **Gate:** with the iPad extended on KDE, tapping a button on the iPad clicks it, dragging moves a window, two fingers scroll a page, and a long press opens a context menu.
+
 ### Scope change: Windows receiver and sender (approved 2026-12-05)
 
 The desktop app, `apps/desktop`, gains Windows as its third OS: the phone casts to a Windows PC, and the PC casts its screen to a TV. It is the same app and binary (`kastio.exe`), not a new one. No Windows machine is available here, so every gate is run by the user.

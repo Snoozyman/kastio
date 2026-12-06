@@ -274,7 +274,11 @@ impl Sink {
                 };
                 self.emit(&json!({ "type": "closed", "reason": reason, "code": code, "message": message }));
             }
-            Event::KeyframeRequest { .. } | Event::Bitrate { .. } | Event::Stats(_) => {}
+            // Source-only events; a sink never gets them.
+            Event::KeyframeRequest { .. }
+            | Event::Bitrate { .. }
+            | Event::Stats(_)
+            | Event::Input(_) => {}
         }
     }
 

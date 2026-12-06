@@ -21,7 +21,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use kastio_proto::control::Track;
 use kastio_proto::negotiate::Capabilities;
 use kastio_proto::session::{CallError, ReceiverReport, SessionStats};
-use kastio_proto::{Config, Event, Flags, MessageType, Nonce, Session, SessionId, Token};
+use kastio_proto::{Config, Event, Flags, MessageType, Nonce, Pointer, Session, SessionId, Token};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{Notify, mpsc};
 
@@ -116,6 +116,16 @@ impl Handle {
     /// Returns [`HandleError`] if no peer is connected or the core refuses.
     pub fn ready(&self, select_id: u64) -> Result<(), HandleError> {
         self.with_session(|s| s.ready(select_id, now()))
+    }
+
+    /// Sink: sends one pointer event to the source, which replays it.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`HandleError`] if no peer is connected, the session is not
+    /// streaming, or the source takes no input.
+    pub fn send_input(&self, pointer: &Pointer) -> Result<(), HandleError> {
+        self.with_session(|s| s.send_input(pointer, now()))
     }
 
     /// Sink: decoder figures for the next `stats` report, sent every 200 ms

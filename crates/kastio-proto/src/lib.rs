@@ -12,12 +12,14 @@
 pub mod auth;
 pub mod congestion;
 pub mod control;
+pub mod input;
 pub mod negotiate;
 pub mod session;
 pub mod wire;
 
 pub use auth::{AuthError, Nonce, SessionId, Token, Transcript, usb_session, usb_token};
 pub use control::{Control, ControlError};
+pub use input::{Button, Pointer, PointerKind};
 pub use session::{CloseReason, Config, Event, Session, State};
 pub use wire::{Flags, HEADER_LEN, Header, MAX_MESSAGE_LEN, MessageType, WireError};
 

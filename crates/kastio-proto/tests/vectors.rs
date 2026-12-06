@@ -10,7 +10,8 @@ use kastio_proto::auth::{mac_from_base64, mac_to_base64};
 use kastio_proto::congestion::BitrateLimits;
 use kastio_proto::negotiate::Capabilities;
 use kastio_proto::{
-    Config, Control, Flags, Header, MessageType, Nonce, Role, Session, SessionId, Token, Transcript,
+    Config, Control, Flags, Header, MessageType, Nonce, Pointer, Role, Session, SessionId, Token,
+    Transcript,
 };
 use serde_json::Value;
 
@@ -84,6 +85,48 @@ mod messages {
     }
 
     #[test]
+    fn every_input_should_decode_to_its_fields_and_re_encode() {
+        let inputs = vectors()["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|m| m.get("pointer").is_some())
+            .count();
+        assert!(inputs > 0, "the vectors carry input messages");
+        for m in vectors()["messages"].as_array().unwrap() {
+            let Some(p) = m.get("pointer") else { continue };
+            let bytes = unhex(str_of(m, "hex"));
+            let payload = &bytes[16..];
+            let pointer = Pointer::decode(payload)
+                .unwrap_or_else(|| panic!("vector {} does not decode", m["name"]));
+            assert_eq!(pointer.encode(), payload, "vector {}", m["name"]);
+            let field = |key: &str| p[key].as_i64().unwrap();
+            assert_eq!(
+                (i64::from(payload[0]), i64::from(payload[1])),
+                (field("kind"), field("button")),
+                "vector {}",
+                m["name"]
+            );
+            assert_eq!(
+                (i64::from(pointer.x), i64::from(pointer.y)),
+                (field("x"), field("y")),
+                "vector {}",
+                m["name"]
+            );
+            let (dx, dy) = match pointer.kind {
+                kastio_proto::PointerKind::Scroll { dx, dy } => (dx, dy),
+                _ => (0, 0),
+            };
+            assert_eq!(
+                (i64::from(dx), i64::from(dy)),
+                (field("dx"), field("dy")),
+                "vector {}",
+                m["name"]
+            );
+        }
+    }
+
+    #[test]
     fn every_control_should_re_encode_byte_exact() {
         for m in vectors()["messages"].as_array().unwrap() {
             if m.get("json").is_none() {
@@ -102,6 +145,10 @@ mod rejected {
     fn outcome(bytes: &[u8]) -> &'static str {
         match Header::decode(bytes) {
             Err(_) => "error-1003",
+            Ok((h, payload)) if h.kind == MessageType::Input => match Pointer::decode(payload) {
+                Some(_) => "accept",
+                None => "skip",
+            },
             Ok((h, _)) if h.kind != MessageType::Control => "skip",
             Ok(_) => match Control::decode(bytes) {
                 Err(_) => "error-1003",
