@@ -24,7 +24,11 @@ From a release: download `Kastio-<version>-ipad.ipa`. It is unsigned; the tool t
 2. `xtool install --usb Kastio-<version>-ipad.ipa` (or `dist/ios/Kastio.ipa`), then tap the Kastio icon. If it fails with a 409 "no current IOS devices", retry once: Apple registers the device a moment late (xtool issues #308, #339).
 3. First install only: trust the developer under **Settings → General → Profiles & Device Management**.
 
-The iPad shows "Kastio, Waiting for the computer". A tap shows or hides the status line at the bottom left.
+The iPad shows "Kastio, Waiting for the computer". A tap shows or hides the status line at the bottom left; while a cast plays, a three-finger tap does.
+
+## Touch controls the computer
+
+When the computer can replay input (KDE Plasma on Wayland today), touches on the picture work its pointer: a tap clicks, a long press right-clicks, a one-finger drag drags (moving windows, selecting text), and a two-finger drag scrolls. Touches outside the picture are ignored.
 
 ## Casting from the desktop
 
