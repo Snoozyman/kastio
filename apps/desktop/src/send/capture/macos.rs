@@ -340,8 +340,15 @@ mod tests {
             sound: Sound::Mirror,
             move_playing: false,
         };
-        let capture =
-            pollster::block_on(start(None, Screen::Mirror, setup, "test", (1920, 1080), 30));
+        let capture = pollster::block_on(start(
+            None,
+            Screen::Mirror,
+            setup,
+            "test",
+            (1920, 1080),
+            30,
+            None,
+        ));
         let mut capture = match capture {
             Ok(c) => c,
             Err(e) => panic!("capture did not start: {e}"),
