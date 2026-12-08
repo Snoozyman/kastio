@@ -393,9 +393,9 @@ async fn cast(args: Args) -> Result {
     };
     let resolution = args.resolution.unwrap_or_else(|| saved.resolution());
     let fps = args.fps.unwrap_or_else(|| saved.fps());
-    // Without a token the portal shows its picker. KDE's sized display for
-    // an iPad and the macOS and Windows captures have no picker, so there
-    // the flag changes nothing.
+    // Without a token the portal shows its picker. Extending on KDE and the
+    // macOS and Windows captures have no picker, so there the flag changes
+    // nothing.
     let restore_token = if args.pick_screen {
         None
     } else {
@@ -409,9 +409,15 @@ async fn cast(args: Args) -> Result {
         &device.name,
         resolution.frame(),
         fps,
-        // The display added for an iPad is 4:3 like its screen, and the
-        // size it is sent at; the chosen resolution sets how big.
-        ipad.then_some(resolution.ipad_frame()),
+        // The display added when extending is the size it is sent at, from
+        // the chosen resolution: 4:3 for an iPad like its screen, 16:9 for a
+        // TV. Left to the portal, KWin made a TV's display 1920x1080 whatever
+        // was chosen.
+        Some(if ipad {
+            resolution.ipad_frame()
+        } else {
+            resolution.frame()
+        }),
     )
     .await
     .map_err(|e| e.to_string())?;
