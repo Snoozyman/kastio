@@ -51,6 +51,17 @@ impl Resolution {
         }
     }
 
+    /// The 4:3 frame an iPad gets, and the size of the display added for it:
+    /// the 16:9 frame's height, up to the iPad's own 2048x1536 screen.
+    #[must_use]
+    pub const fn ipad_frame(self) -> (u32, u32) {
+        match self {
+            Self::P720 => (960, 720),
+            Self::P1080 => (1440, 1080),
+            Self::P1440 | Self::P2160 => (2048, 1536),
+        }
+    }
+
     /// What the tray shows.
     #[must_use]
     pub const fn label(self) -> &'static str {
@@ -115,7 +126,18 @@ pub fn tv_frame(chosen: Resolution, screen: Option<(u32, u32)>) -> (u32, u32) {
 /// chosen frame, at most the screen's size.
 #[must_use]
 pub fn sink_frame(chosen: Resolution, screen: Option<(u32, u32)>) -> (u32, u32) {
-    let bounds = chosen.frame();
+    fit_within(chosen.frame(), screen)
+}
+
+/// The frame an iPad gets: as [`sink_frame`], within the 4:3
+/// [`Resolution::ipad_frame`] instead of the 16:9 frame.
+#[must_use]
+pub fn ipad_frame(chosen: Resolution, screen: Option<(u32, u32)>) -> (u32, u32) {
+    fit_within(chosen.ipad_frame(), screen)
+}
+
+/// The screen's own shape within `bounds`, at most the screen's size.
+fn fit_within(bounds: (u32, u32), screen: Option<(u32, u32)>) -> (u32, u32) {
     let Some(screen) = screen.filter(|&(w, h)| w > 0 && h > 0) else {
         return bounds;
     };
@@ -179,6 +201,31 @@ mod tests {
     #[test]
     fn resolution_parse_rejects_unknown_sizes() {
         assert_eq!(Resolution::parse("480p"), None);
+    }
+
+    #[test]
+    fn ipad_frame_should_fill_the_ipad_screen_from_1440p() {
+        assert_eq!(
+            ipad_frame(Resolution::P1440, Some((2048, 1536))),
+            (2048, 1536)
+        );
+    }
+
+    #[test]
+    fn ipad_frame_should_keep_1440x1072_at_1080p() {
+        // As before: the height is rounded down to whole 16-pixel blocks.
+        assert_eq!(
+            ipad_frame(Resolution::P1080, Some((1440, 1080))),
+            (1440, 1072)
+        );
+    }
+
+    #[test]
+    fn ipad_frame_should_fit_a_wide_mirrored_screen() {
+        assert_eq!(
+            ipad_frame(Resolution::P2160, Some((2560, 1440))),
+            (2048, 1152)
+        );
     }
 
     #[test]

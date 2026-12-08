@@ -60,10 +60,11 @@ final class PlayerViewController: UIViewController, ReceiverDelegate {
     private var lastError = ""
     private var line = ""
 
-    /// What the iPad Air 1's decoder is asked to handle: 1080p as tested, at
-    /// up to 60 fps (being tested, 2026-12-05); larger sizes once tested.
+    /// What the iPad Air 1's decoder is asked to handle: 1440x1080 at 60 fps
+    /// as tested (2026-12-05), and its own 2048x1536 screen, being tested
+    /// (2026-12-08); a 1080p cast still asks only for 1440x1080.
     private static let capabilities = """
-    {"video":[{"codec":"h264","profile":"high","maxWidth":1920,"maxHeight":1080,"maxFps":60}],
+    {"video":[{"codec":"h264","profile":"high","maxWidth":2048,"maxHeight":1536,"maxFps":60}],
      "audio":[{"codec":"aac-lc","rates":[48000,44100],"channels":2}]}
     """
 

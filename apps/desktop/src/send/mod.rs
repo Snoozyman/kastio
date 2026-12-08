@@ -50,7 +50,7 @@ use kastio_transport::{Handle, now, random_nonce, random_session_id, random_toke
 
 use capture::{AudioChunk, ScreenFrame, SoundSetup};
 use encode::{AudioEncoder, Encoded, VideoEncoder, VideoSettings};
-use quality::{Resolution, bitrate_limits, parse_fps, sink_frame, tv_frame};
+use quality::{Resolution, bitrate_limits, ipad_frame, parse_fps, sink_frame, tv_frame};
 use saved::{Saved, SavedTv};
 
 type Result<T = ()> = std::result::Result<T, String>;
@@ -66,9 +66,6 @@ const SIZE_WAIT: Duration = Duration::from_secs(2);
 const TARGET_DELAY_MS: u64 = 40;
 /// The playout delay asked of an iPad: a USB cable has next to no jitter.
 const USB_TARGET_DELAY_MS: u64 = 15;
-/// The display added for an iPad: 4:3 like its screen, and the size it is
-/// sent at, as the iPad decodes up to 1920x1080 for now.
-const IPAD_DISPLAY: (u32, u32) = (1440, 1080);
 /// A still screen sends no frames; the last one is sent again this often.
 const REPEAT: Duration = Duration::from_millis(500);
 /// How long `bye` gets to leave before the process exits.
@@ -412,7 +409,9 @@ async fn cast(args: Args) -> Result {
         &device.name,
         resolution.frame(),
         fps,
-        ipad.then_some(IPAD_DISPLAY),
+        // The display added for an iPad is 4:3 like its screen, and the
+        // size it is sent at; the chosen resolution sets how big.
+        ipad.then_some(resolution.ipad_frame()),
     )
     .await
     .map_err(|e| e.to_string())?;
@@ -427,7 +426,8 @@ async fn cast(args: Args) -> Result {
     let screen = capture.screen_size(SIZE_WAIT);
     let frame = match device.kind {
         DeviceKind::LgTv => tv_frame(resolution, screen),
-        DeviceKind::KastioSink | DeviceKind::UsbIpad => sink_frame(resolution, screen),
+        DeviceKind::KastioSink => sink_frame(resolution, screen),
+        DeviceKind::UsbIpad => ipad_frame(resolution, screen),
     };
     // The sink may work the shared screen's pointer, where it can be replayed.
     let replayer = capture
