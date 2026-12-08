@@ -5,7 +5,7 @@
 //!
 //! ```text
 //! kastio cast [--tv NAME] [--resolution 720p|1080p|1440p|4k] [--fps 30|60]
-//!             [--sound output|mirror|off] [--move-playing on|off]
+//!             [--sound output|mirror|off] [--move-playing on|off] [--pick-screen]
 //!                           one cast, until Ctrl-C, SIGTERM or the TV ends it
 //! kastio cast --list        the TVs found on the network
 //! ```
@@ -14,7 +14,9 @@
 //! output` (the default) adds an output device named after the TV and makes
 //! it the default while the cast runs; `--move-playing on` (the default) also
 //! moves the apps already playing to it, and back afterwards. `--sound
-//! mirror` copies whatever the current output plays.
+//! mirror` copies whatever the current output plays. `--pick-screen` asks
+//! the desktop which screen to share again instead of reusing the last
+//! choice; the new choice is then remembered.
 //!
 //! Like the player, one cast is one process: the tray starts `kastio cast`
 //! and ends it with SIGTERM. The sender listens and the TV dials in.
@@ -57,7 +59,7 @@ type Result<T = ()> = std::result::Result<T, String>;
 const SCAN: Duration = Duration::from_secs(3);
 const USAGE: &str = "usage: kastio cast [--tv NAME] [--screen mirror|extend] \
                      [--resolution 720p|1080p|1440p|4k] [--fps 30|60] [--sound output|mirror] \
-                     [--move-playing on|off] [--list]";
+                     [--move-playing on|off] [--pick-screen] [--list]";
 const AUDIO_BITRATE: u32 = 128_000;
 /// How long the cast waits for PipeWire to report the screen's real size.
 const SIZE_WAIT: Duration = Duration::from_secs(2);
@@ -81,6 +83,8 @@ struct Args {
     fps: Option<u32>,
     sound: Option<Sound>,
     move_playing: Option<bool>,
+    /// Ask the portal for a screen again instead of reusing the saved one.
+    pick_screen: bool,
 }
 
 fn parse_args(args: impl Iterator<Item = String>) -> Result<Args> {
@@ -94,6 +98,7 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Args> {
         match arg.as_str() {
             "--tv" => parsed.tv = Some(value()?),
             "--list" => parsed.list = true,
+            "--pick-screen" => parsed.pick_screen = true,
             "--screen" => {
                 let v = value()?;
                 parsed.screen =
@@ -391,9 +396,17 @@ async fn cast(args: Args) -> Result {
     };
     let resolution = args.resolution.unwrap_or_else(|| saved.resolution());
     let fps = args.fps.unwrap_or_else(|| saved.fps());
+    // Without a token the portal shows its picker. KDE's sized display for
+    // an iPad and the macOS and Windows captures have no picker, so there
+    // the flag changes nothing.
+    let restore_token = if args.pick_screen {
+        None
+    } else {
+        saved.restore_token_for(screen).clone()
+    };
     // Capture that can scale (macOS) delivers no more than the chosen frame.
     let capture = capture::start(
-        saved.restore_token_for(screen).as_deref(),
+        restore_token.as_deref(),
         screen,
         sound,
         &device.name,
@@ -1032,6 +1045,12 @@ mod tests {
     #[test]
     fn a_saved_extend_is_kept_where_the_desktop_can_extend() {
         assert_eq!(choose_screen(None, Screen::Extend, true), Screen::Extend);
+    }
+
+    #[test]
+    fn parse_args_reads_pick_screen() {
+        let args = parse(&["--pick-screen"]).expect("args");
+        assert!(args.pick_screen);
     }
 
     #[test]
