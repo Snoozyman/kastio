@@ -151,6 +151,15 @@ While the desktop casts its screen, a copy of what the cast shows can be watched
 - **Tray (decided 2026-12-08):** while the screen is cast, a "Monitor on" submenu offers "A window here" and the devices found; End monitor stops it, and it ends with the cast. Not offered while a phone casts to the computer.
 - **Gate:** cast to the TV in extend mode on KDE; Monitor on → A window here shows the TV's display, and Monitor on → the iPad shows it too, each following the TV for 10 minutes while the cast carries on unaffected; End monitor and End cast each close the monitor.
 
+### Scope change: saved TVs reached without the search (approved 2026-12-19)
+
+On 2026-12-19 the user's TV stopped answering the SSDP search, sent multicast or unicast, while its SSAP port 3001 still answered, so no cast could find it. The desktop app now keeps each TV's address in `sender.json` and offers a saved TV the search missed if it accepts a connection at that address. Nothing on the wire or in the C ABI changes.
+
+- **What is saved:** each LG TV or Kastio device cast to, with its kind, address and (for a Kastio device) its description URL. iPads are found on the cable each time and are not saved. Entries from before addresses were kept are offered only once they have one.
+- **Trying them:** every search (`kastio cast`, `--list`, `--monitor` and the tray) tries the saved devices it did not find, at once, each given 800 ms to accept a TCP connection: an LG TV on its SSAP port, a Kastio device on its description port. A saved TV the search finds at a new address has its address updated.
+- **Settings window:** a TVs section lists the saved TVs, each with an editable name and address and a Forget button, and an "Add a TV" row adds an LG TV by its address. A TV added by hand shares the pairing of the same TV found by the search.
+- **Gate:** with the search failing, give the TV its address in the settings (or add it), then cast to it from the tray; it casts, asking to pair at most once, and later casts need no prompt.
+
 ### Scope change: Windows receiver and sender (approved 2026-12-05)
 
 The desktop app, `apps/desktop`, gains Windows as its third OS: the phone casts to a Windows PC, and the PC casts its screen to a TV. It is the same app and binary (`kastio.exe`), not a new one. No Windows machine is available here, so every gate is run by the user.
