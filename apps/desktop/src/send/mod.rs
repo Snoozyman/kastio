@@ -34,6 +34,7 @@
 mod capture;
 #[cfg(target_os = "linux")]
 mod default_sink;
+pub mod devices;
 mod encode;
 mod hwenc;
 mod input;
@@ -61,7 +62,7 @@ use kastio_transport::{Handle, now, random_nonce, random_session_id, random_toke
 use capture::{AudioChunk, Capture, ScreenFrame, SoundSetup};
 use encode::{AudioEncoder, Encoded, VideoEncoder, VideoSettings};
 use quality::{Resolution, bitrate_limits, ipad_frame, parse_fps, sink_frame, tv_frame};
-use saved::{Saved, SavedTv};
+use saved::Saved;
 
 type Result<T = ()> = std::result::Result<T, String>;
 
@@ -270,26 +271,25 @@ async fn launch(
             search::post_launch(device, &params.to_string())
                 .await
                 .map_err(|e| format!("{} refused the launch: {e}", device.name))?;
+            saved.remember(device);
+            saved.store();
             Ok(Launched { previous: None })
         }
         DeviceKind::LgTv => {
             let mut tv = SsapClient::connect(device.host)
                 .await
                 .map_err(|e| format!("cannot reach {}: {e}", device.name))?;
-            let known = saved.tvs.get(&device.id).and_then(|t| t.client_key.clone());
+            let known = saved.client_key_for(device);
             let key = tv
                 .register(&ssap_app(), known.as_deref(), || {
                     log::info!("cast: allow Kastio on {} with the remote", device.name);
                 })
                 .await
                 .map_err(|e| e.to_string())?;
-            saved.tvs.insert(
-                device.id.clone(),
-                SavedTv {
-                    name: device.name.clone(),
-                    client_key: Some(key),
-                },
-            );
+            saved.remember(device);
+            if let Some(tv) = saved.tvs.get_mut(&device.id) {
+                tv.client_key = Some(key);
+            }
             saved.store();
             let receiver = tv
                 .receiver_id()
@@ -381,10 +381,8 @@ async fn cast(args: Args) -> Result {
     if let Some(of) = &args.monitor {
         return monitor(&args, of).await;
     }
+    let devices = devices::find(SCAN).await;
     let mut saved = Saved::load();
-    let (found, ipads) = tokio::join!(search::scan(SCAN), tokio::task::spawn_blocking(usb::ipads));
-    let mut devices = found.map_err(|e| format!("search failed: {e}"))?;
-    devices.extend(ipads.unwrap_or_default());
     if args.list {
         for d in &devices {
             let kind = match d.kind {
@@ -534,10 +532,7 @@ async fn monitor(args: &Args, of: &str) -> Result {
     let to = if args.window {
         MonitorTo::Window
     } else {
-        let (found, ipads) =
-            tokio::join!(search::scan(SCAN), tokio::task::spawn_blocking(usb::ipads));
-        let mut devices = found.map_err(|e| format!("search failed: {e}"))?;
-        devices.extend(ipads.unwrap_or_default());
+        let devices = devices::find(SCAN).await;
         MonitorTo::Device(choose(&devices, args.tv.as_deref(), None)?.clone())
     };
     let fps = args.fps.unwrap_or_else(|| saved.fps());

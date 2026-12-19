@@ -11,7 +11,7 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use kastio_discovery::announce::{Announcer, Identity, SSDP_PORT};
-use kastio_discovery::search::{self, Device, DeviceKind};
+use kastio_discovery::search::{Device, DeviceKind};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, Command};
 
@@ -401,16 +401,9 @@ fn run_discoverable(
                     _ = search.tick(), if tray.is_some() => {
                         let tx = found_tx.clone();
                         tokio::spawn(async move {
-                            let ipads = tokio::task::spawn_blocking(crate::send::usb::ipads);
-                            let (found, ipads) = tokio::join!(search::scan(SEARCH_FOR), ipads);
-                            match found {
-                                // The app is gone if nobody receives.
-                                Ok(mut devices) => {
-                                    devices.extend(ipads.unwrap_or_default());
-                                    let _ = tx.send(devices);
-                                }
-                                Err(e) => log::warn!("kastio: cannot search for TVs: {e}"),
-                            }
+                            let devices = crate::send::devices::find(SEARCH_FOR).await;
+                            // The app is gone if nobody receives.
+                            let _ = tx.send(devices);
                         });
                     }
                     Some(devices) = found.recv() => {

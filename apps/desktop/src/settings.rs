@@ -9,6 +9,7 @@
 //! Drawn with egui on wgpu, in the desktop's own UI font rather than fonts
 //! bundled into the app.
 
+use std::net::IpAddr;
 use std::process::ExitCode;
 use std::sync::Arc;
 
@@ -20,7 +21,7 @@ use winit::event_loop::{ActiveEventLoop, EventLoop};
 use winit::window::{Window, WindowId};
 
 use crate::send::quality::{FRAME_RATES, Resolution};
-use crate::send::saved::Saved;
+use crate::send::saved::{Saved, TvChange};
 use crate::send::{Screen, Sound};
 
 /// The choices the window shows, as they stand.
@@ -73,8 +74,176 @@ impl Choices {
     }
 }
 
-/// The window's contents.
-fn ui(ui: &mut egui::Ui, choices: &mut Choices, can_extend: bool) {
+/// One saved TV as its row shows it, with the text being typed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct TvRow {
+    id: String,
+    name: String,
+    host: String,
+}
+
+/// The saved TVs list and the "Add a TV" fields.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct Tvs {
+    rows: Vec<TvRow>,
+    new_name: String,
+    new_host: String,
+}
+
+impl Tvs {
+    fn from_saved(saved: &Saved) -> Self {
+        Self {
+            rows: saved
+                .tvs
+                .iter()
+                .map(|(id, tv)| TvRow {
+                    id: id.clone(),
+                    name: tv.name.clone(),
+                    host: tv.host.clone().unwrap_or_default(),
+                })
+                .collect(),
+            ..Self::default()
+        }
+    }
+
+    /// Reads the list again after a change, keeping what is being typed
+    /// into "Add a TV".
+    fn reload(&mut self, saved: &Saved) {
+        let typing = (
+            std::mem::take(&mut self.new_name),
+            std::mem::take(&mut self.new_host),
+        );
+        *self = Self::from_saved(saved);
+        (self.new_name, self.new_host) = typing;
+    }
+}
+
+/// The name a TV added without one gets.
+const ADDED_NAME: &str = "LG TV";
+
+/// The changes an edited row stands for once its field is left: a new
+/// name, a new address (once it is one), both or neither.
+fn row_changes(row: &TvRow, saved: &Saved) -> Vec<TvChange> {
+    let Some(tv) = saved.tvs.get(&row.id) else {
+        return Vec::new();
+    };
+    let mut changes = Vec::new();
+    let name = row.name.trim();
+    if !name.is_empty() && name != tv.name {
+        changes.push(TvChange::Rename {
+            id: row.id.clone(),
+            name: name.to_owned(),
+        });
+    }
+    if let Ok(host) = row.host.trim().parse::<IpAddr>()
+        && tv.host.as_deref() != Some(host.to_string().as_str())
+    {
+        changes.push(TvChange::Readdress {
+            id: row.id.clone(),
+            host,
+        });
+    }
+    changes
+}
+
+/// What the rows still being edited stand for, saved when the window
+/// closes before a field is left.
+fn pending(tvs: &Tvs, saved: &Saved) -> Vec<TvChange> {
+    tvs.rows
+        .iter()
+        .flat_map(|row| row_changes(row, saved))
+        .collect()
+}
+
+/// The "Add a TV" fields as a change, if the address is one.
+fn added(tvs: &Tvs) -> Option<TvChange> {
+    let host: IpAddr = tvs.new_host.trim().parse().ok()?;
+    let name = tvs.new_name.trim();
+    Some(TvChange::Add {
+        name: if name.is_empty() { ADDED_NAME } else { name }.to_owned(),
+        host,
+    })
+}
+
+/// The saved TVs section. Returns the changes made in it this frame.
+fn tvs_ui(ui: &mut egui::Ui, tvs: &mut Tvs) -> Vec<TvChange> {
+    let mut changes = Vec::new();
+    ui.heading("TVs");
+    ui.label(
+        egui::RichText::new(
+            "TVs cast to before are tried at their address when the search misses them.",
+        )
+        .weak(),
+    );
+    for row in &mut tvs.rows {
+        ui.horizontal(|ui| {
+            let name = ui.add(
+                egui::TextEdit::singleline(&mut row.name)
+                    .hint_text("Name")
+                    .desired_width(150.0),
+            );
+            let host = ui.add(
+                egui::TextEdit::singleline(&mut row.host)
+                    .hint_text("Address")
+                    .desired_width(120.0),
+            );
+            let left = name.lost_focus() || host.lost_focus();
+            if left {
+                changes.extend(row_changes(row, &Saved::load()));
+            }
+            if ui.button("Forget").clicked() {
+                changes.push(TvChange::Forget { id: row.id.clone() });
+            }
+        });
+        let typed = row.host.trim();
+        if !typed.is_empty() && typed.parse::<IpAddr>().is_err() {
+            ui.colored_label(ui.visuals().error_fg_color, "Not an address");
+        }
+    }
+    if tvs.rows.is_empty() {
+        ui.label(egui::RichText::new("None yet.").weak());
+    }
+    ui.add_space(6.0);
+    ui.strong("Add a TV");
+    ui.horizontal(|ui| {
+        ui.add(
+            egui::TextEdit::singleline(&mut tvs.new_name)
+                .hint_text(ADDED_NAME)
+                .desired_width(150.0),
+        );
+        ui.add(
+            egui::TextEdit::singleline(&mut tvs.new_host)
+                .hint_text("192.168.1.20")
+                .desired_width(120.0),
+        );
+        let add = added(tvs);
+        if ui
+            .add_enabled(add.is_some(), egui::Button::new("Add"))
+            .clicked()
+            && let Some(add) = add
+        {
+            changes.push(add);
+            tvs.new_name.clear();
+            tvs.new_host.clear();
+        }
+    });
+    changes
+}
+
+/// The window's contents. Returns the changes made to the saved TVs.
+fn ui(ui: &mut egui::Ui, choices: &mut Choices, can_extend: bool, tvs: &mut Tvs) -> Vec<TvChange> {
+    egui::ScrollArea::vertical()
+        .show(ui, |ui| {
+            choices_ui(ui, choices, can_extend);
+            ui.add_space(12.0);
+            ui.separator();
+            tvs_ui(ui, tvs)
+        })
+        .inner
+}
+
+/// The cast choices and update setting.
+fn choices_ui(ui: &mut egui::Ui, choices: &mut Choices, can_extend: bool) {
     ui.spacing_mut().item_spacing.y = 6.0;
     ui.heading("Casting the screen");
     ui.label(egui::RichText::new("Changes apply from the next cast.").weak());
@@ -255,13 +424,20 @@ impl Shown {
 
     /// Runs the UI once and draws it. Returns whether egui wants another
     /// frame soon (an animation, a hover change).
-    fn draw(&mut self, choices: &mut Choices, can_extend: bool) -> bool {
+    fn draw(
+        &mut self,
+        choices: &mut Choices,
+        can_extend: bool,
+        tvs: &mut Tvs,
+    ) -> (bool, Vec<TvChange>) {
         let input = self.state.take_egui_input(&self.window);
         let ctx = self.state.egui_ctx().clone();
+        let mut changes = Vec::new();
         let mut output = ctx.run_ui(input, |root| {
-            egui::Frame::central_panel(root.style())
+            changes = egui::Frame::central_panel(root.style())
                 .inner_margin(16.0)
-                .show(root, |inner| ui(inner, choices, can_extend));
+                .show(root, |inner| ui(inner, choices, can_extend, tvs))
+                .inner;
         });
         self.state
             .handle_platform_output(&self.window, output.platform_output);
@@ -290,14 +466,14 @@ impl Shown {
                 for id in &freed {
                     self.renderer.free_texture(id);
                 }
-                return true;
+                return (true, changes);
             }
             // Hidden or timed out: the next event redraws.
             _ => {
                 for id in &freed {
                     self.renderer.free_texture(id);
                 }
-                return false;
+                return (false, changes);
             }
         };
         let view = frame
@@ -345,7 +521,7 @@ impl Shown {
         for id in &freed {
             self.renderer.free_texture(id);
         }
-        again
+        (again, changes)
     }
 }
 
@@ -354,6 +530,7 @@ struct App {
     font: Option<Vec<u8>>,
     choices: Choices,
     can_extend: bool,
+    tvs: Tvs,
     failed: bool,
 }
 
@@ -363,14 +540,19 @@ impl App {
             return;
         };
         let before = self.choices;
-        let again = shown.draw(&mut self.choices, self.can_extend);
-        if self.choices != before {
+        let (again, changes) = shown.draw(&mut self.choices, self.can_extend, &mut self.tvs);
+        let changed = self.choices != before || !changes.is_empty();
+        if changed {
             // Re-read first: a cast may have saved a token or a TV meanwhile.
             let mut saved = Saved::load();
             self.choices.apply(before, &mut saved);
+            for change in changes {
+                saved.change_tv(change);
+            }
             saved.store();
+            self.tvs.reload(&saved);
         }
-        if again || self.choices != before {
+        if again || changed {
             shown.window.request_redraw();
         }
     }
@@ -386,7 +568,7 @@ impl ApplicationHandler for App {
         };
         let attributes = Window::default_attributes()
             .with_title("Kastio settings")
-            .with_inner_size(LogicalSize::new(420.0, 470.0))
+            .with_inner_size(LogicalSize::new(460.0, 720.0))
             .with_min_inner_size(LogicalSize::new(340.0, 360.0));
         // The app id, so the desktop shows Kastio's icon (`kastio.desktop`).
         #[cfg(target_os = "linux")]
@@ -423,7 +605,17 @@ impl ApplicationHandler for App {
         };
         let response = shown.state.on_window_event(&shown.window, &event);
         match event {
-            WindowEvent::CloseRequested => event_loop.exit(),
+            WindowEvent::CloseRequested => {
+                let mut saved = Saved::load();
+                let changes = pending(&self.tvs, &saved);
+                if !changes.is_empty() {
+                    for change in changes {
+                        saved.change_tv(change);
+                    }
+                    saved.store();
+                }
+                event_loop.exit();
+            }
             WindowEvent::Resized(size) => {
                 shown.resize(size.width, size.height);
                 shown.window.request_redraw();
@@ -455,11 +647,13 @@ pub fn run() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    let saved = Saved::load();
     let mut app = App {
         shown: None,
         font: Some(font),
-        choices: Choices::from_saved(&Saved::load()),
+        choices: Choices::from_saved(&saved),
         can_extend,
+        tvs: Tvs::from_saved(&saved),
         failed: false,
     };
     if let Err(e) = event_loop.run_app(&mut app) {
@@ -479,6 +673,98 @@ mod tests {
 
     fn choices() -> Choices {
         Choices::from_saved(&Saved::default())
+    }
+
+    fn saved_tv() -> Saved {
+        let mut saved = Saved::default();
+        saved.change_tv(TvChange::Add {
+            name: "Living room".into(),
+            host: IpAddr::from([192, 168, 1, 120]),
+        });
+        saved
+    }
+
+    fn row(saved: &Saved) -> TvRow {
+        Tvs::from_saved(saved).rows.remove(0)
+    }
+
+    #[test]
+    fn a_renamed_row_is_saved_under_its_new_name() {
+        let saved = saved_tv();
+        let edited = TvRow {
+            name: " Bedroom ".into(),
+            ..row(&saved)
+        };
+        assert_eq!(
+            row_changes(&edited, &saved),
+            [TvChange::Rename {
+                id: edited.id.clone(),
+                name: "Bedroom".into(),
+            }]
+        );
+    }
+
+    #[test]
+    fn a_new_address_is_saved_only_once_it_is_one() {
+        let saved = saved_tv();
+        let typing = TvRow {
+            host: "192.168.1.".into(),
+            ..row(&saved)
+        };
+        assert_eq!(row_changes(&typing, &saved), []);
+        let done = TvRow {
+            host: "192.168.1.121".into(),
+            ..typing
+        };
+        assert_eq!(
+            row_changes(&done, &saved),
+            [TvChange::Readdress {
+                id: done.id.clone(),
+                host: IpAddr::from([192, 168, 1, 121]),
+            }]
+        );
+    }
+
+    #[test]
+    fn closing_keeps_a_name_and_address_typed_into_one_row() {
+        let saved = saved_tv();
+        let mut tvs = Tvs::from_saved(&saved);
+        tvs.rows[0].name = "Bedroom".into();
+        tvs.rows[0].host = "192.168.1.121".into();
+        assert_eq!(pending(&tvs, &saved).len(), 2);
+    }
+
+    #[test]
+    fn an_untouched_row_changes_nothing() {
+        let saved = saved_tv();
+        assert_eq!(row_changes(&row(&saved), &saved), []);
+    }
+
+    #[test]
+    fn a_tv_added_without_a_name_gets_one() {
+        let tvs = Tvs {
+            new_host: "192.168.1.120".into(),
+            ..Tvs::default()
+        };
+        assert_eq!(
+            added(&tvs),
+            Some(TvChange::Add {
+                name: ADDED_NAME.into(),
+                host: IpAddr::from([192, 168, 1, 120]),
+            })
+        );
+        assert_eq!(added(&Tvs::default()), None);
+    }
+
+    #[test]
+    fn reloading_keeps_what_is_typed_into_add() {
+        let mut tvs = Tvs {
+            new_host: "192.168".into(),
+            ..Tvs::default()
+        };
+        tvs.reload(&saved_tv());
+        assert_eq!(tvs.rows.len(), 1);
+        assert_eq!(tvs.new_host, "192.168");
     }
 
     #[test]
