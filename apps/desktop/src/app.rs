@@ -13,12 +13,12 @@ use std::time::Duration;
 use kastio_discovery::announce::{Announcer, Identity, SSDP_PORT};
 use kastio_discovery::search::{self, Device, DeviceKind};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::process::Command;
+use tokio::process::{Child, Command};
 
 use crate::ipc::{self, LevelName, PlayerEvent};
 use crate::send::saved::Saved;
 use crate::send::stop;
-use crate::tray::{self, Action, Target, Tray};
+use crate::tray::{self, Action, Monitor, Target, Tray};
 use crate::update;
 
 /// How often the tray menu is checked.
@@ -215,24 +215,42 @@ fn check_for_update(found: &tokio::sync::mpsc::UnboundedSender<update::Version>)
 /// Runs `kastio cast --tv ID` and follows it until it exits. End cast and
 /// Quit ask it to stop ([`stop::request`]), so it says bye and switches the
 /// TV back.
+///
+/// While it runs, the tray can start one monitor of it (`kastio cast
+/// --monitor NAME`, see `send`), given the device's `name`; the monitor
+/// ends with the cast, or on End monitor.
 async fn cast_screen(
     id: &str,
+    name: Option<&str>,
     tray: Option<&Tray>,
     poll: &mut tokio::time::Interval,
 ) -> Result<Next, String> {
     if let Some(t) = tray {
         t.set_status("Casting the screen");
         t.set_casting(true);
+        t.set_monitor(name.is_some(), false);
     }
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    let mut command = Command::new(exe);
+    let mut command = Command::new(&exe);
     command.args(["cast", "--tv", id]).kill_on_drop(true);
     stop::prepare(&mut command);
     let mut child = command.spawn().map_err(|e| e.to_string())?;
+    let mut monitor: Option<Child> = None;
     let mut next = Next::Wait;
     let status = loop {
         tokio::select! {
             status = child.wait() => break status.map_err(|e| e.to_string())?,
+            status = exited(&mut monitor) => {
+                match status {
+                    Ok(s) if !s.success() => log::warn!("kastio: monitor exited with {s}"),
+                    Ok(_) => log::info!("kastio: monitor ended"),
+                    Err(e) => log::warn!("kastio: monitor: {e}"),
+                }
+                monitor = None;
+                if let Some(t) = tray {
+                    t.set_monitor(name.is_some(), false);
+                }
+            }
             _ = tokio::signal::ctrl_c(), if matches!(next, Next::Wait) => {
                 stop::request(&mut child);
                 next = Next::Quit;
@@ -243,14 +261,68 @@ async fn cast_screen(
                     stop::request(&mut child);
                     next = Next::Quit;
                 }
+                Some(Action::MonitorTo(to)) => {
+                    if let (Some(name), None) = (name, &monitor) {
+                        match start_monitor(&exe, name, id, &to) {
+                            Ok(started) => {
+                                monitor = Some(started);
+                                if let Some(t) = tray {
+                                    t.set_monitor(true, true);
+                                }
+                            }
+                            Err(e) => log::warn!("kastio: cannot start the monitor: {e}"),
+                        }
+                    }
+                }
+                Some(Action::EndMonitor) => {
+                    if let Some(m) = monitor.as_mut() {
+                        stop::request(m);
+                    }
+                }
                 Some(_) | None => {}
             },
         }
     };
+    if let Some(mut m) = monitor {
+        stop::request(&mut m);
+        let _ = m.wait().await;
+    }
+    if let Some(t) = tray {
+        t.set_monitor(false, false);
+    }
     if !status.success() {
         log::warn!("kastio: cast exited with {status}");
     }
     Ok(next)
+}
+
+/// Starts `kastio cast --monitor NAME` showing the cast to device `cast_id`
+/// (named `name`) on `to`.
+fn start_monitor(
+    exe: &std::path::Path,
+    name: &str,
+    cast_id: &str,
+    to: &Monitor,
+) -> Result<Child, String> {
+    let mut command = Command::new(exe);
+    command.args(["cast", "--monitor", name]).kill_on_drop(true);
+    match to {
+        Monitor::Window => command.arg("--window"),
+        Monitor::Device(id) if id == cast_id => {
+            return Err("the cast already shows on that device".into());
+        }
+        Monitor::Device(id) => command.args(["--tv", id]),
+    };
+    stop::prepare(&mut command);
+    command.spawn().map_err(|e| e.to_string())
+}
+
+/// Waits for the monitor to exit; never, while there is none.
+async fn exited(monitor: &mut Option<Child>) -> std::io::Result<std::process::ExitStatus> {
+    match monitor {
+        Some(child) => child.wait().await,
+        None => std::future::pending().await,
+    }
 }
 
 /// Runs until interrupted.
@@ -306,6 +378,8 @@ fn run_discoverable(
         // restart does not check again.
         let mut update_tick = tokio::time::interval(UPDATE_TICK);
         let (update_tx, mut update_found) = tokio::sync::mpsc::unbounded_channel();
+        // The devices last found, for the name of the one a cast goes to.
+        let mut known: Vec<Device> = Vec::new();
         loop {
             let announcer = match Announcer::bind(identity.clone(), SSDP_PORT).await {
                 Ok(a) => a,
@@ -343,6 +417,7 @@ fn run_discoverable(
                         if let Some(t) = tray {
                             t.set_targets(&targets(&devices, &identity.uuid));
                         }
+                        known = devices;
                     }
                     _ = update_tick.tick() => check_for_update(&update_tx),
                     Some(latest) = update_found.recv() => {
@@ -370,7 +445,10 @@ fn run_discoverable(
                     log::warn!("kastio: launch failed: {e}");
                     continue;
                 }
-                Start::Screen(id) => cast_screen(&id, tray, &mut poll).await,
+                Start::Screen(id) => {
+                    let name = known.iter().find(|d| d.id == id).map(|d| d.name.clone());
+                    cast_screen(&id, name.as_deref(), tray, &mut poll).await
+                }
             };
             match result {
                 Ok(Next::Wait) => {}

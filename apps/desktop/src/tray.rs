@@ -2,7 +2,8 @@
 
 //! The tray icon while the app runs in the background: a status line, a
 //! "Cast screen to" submenu with the TVs found on the network, End cast,
-//! Settings… and Quit. The cast choices live in the settings window, as a
+//! a "Monitor on" submenu while casting the screen (a window here, or
+//! another device), Settings… and Quit. The cast choices live in the settings window, as a
 //! tray menu closes on every click. On Linux it is a StatusNotifierItem over
 //! D-Bus (KDE shows these natively; GNOME needs the AppIndicator extension).
 
@@ -45,7 +46,109 @@ pub enum Action {
     /// Open this web page (the newer release).
     OpenPage(String),
     EndCast,
+    /// Show a copy of the running cast here.
+    MonitorTo(Monitor),
+    EndMonitor,
     Quit,
+}
+
+/// Where a monitor shows the cast.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Monitor {
+    /// A window on this computer.
+    Window,
+    /// The device with this id.
+    Device(String),
+}
+
+/// A submenu of devices, kept in place as the list changes: entries are
+/// retitled rather than rebuilt, and the submenu is never emptied, as on
+/// macOS rebuilding it closes the menu while it is open.
+struct DeviceList {
+    submenu: Submenu,
+    /// The entries in order; the first is the placeholder while none is found.
+    entries: RefCell<Vec<MenuItem>>,
+    /// The device each entry stands for, by position.
+    devices: RefCell<Vec<String>>,
+    /// What the first entry says while the list is empty.
+    empty: &'static str,
+    /// How many fixed entries come before the devices.
+    fixed: usize,
+}
+
+impl DeviceList {
+    fn new(title: &str, placeholder: &str, empty: &'static str) -> Result<Self, String> {
+        let submenu = Submenu::new(title, true);
+        let first = MenuItem::new(placeholder, false, None);
+        submenu.append(&first).map_err(|e| e.to_string())?;
+        Ok(Self {
+            submenu,
+            entries: RefCell::new(vec![first]),
+            devices: RefCell::new(Vec::new()),
+            empty,
+            fixed: 0,
+        })
+    }
+
+    /// A list that starts with the entry `first`, before the devices.
+    fn with_first(
+        title: &str,
+        first: &MenuItem,
+        placeholder: &str,
+        empty: &'static str,
+    ) -> Result<Self, String> {
+        let submenu = Submenu::new(title, true);
+        submenu.append(first).map_err(|e| e.to_string())?;
+        let placeholder = MenuItem::new(placeholder, false, None);
+        submenu.append(&placeholder).map_err(|e| e.to_string())?;
+        Ok(Self {
+            submenu,
+            entries: RefCell::new(vec![placeholder]),
+            devices: RefCell::new(Vec::new()),
+            empty,
+            fixed: 1,
+        })
+    }
+
+    fn set(&self, targets: &[Target]) {
+        let mut entries = self.entries.borrow_mut();
+        let wanted = targets.len().max(1);
+        while entries.len() < wanted {
+            let item = MenuItem::new("", false, None);
+            if self.submenu.append(&item).is_err() {
+                break;
+            }
+            entries.push(item);
+        }
+        while entries.len() > wanted
+            && self
+                .submenu
+                .remove_at(self.fixed + entries.len() - 1)
+                .is_some()
+        {
+            entries.pop();
+        }
+        for (index, item) in entries.iter().enumerate() {
+            if let Some(target) = targets.get(index) {
+                item.set_text(&target.label);
+                item.set_enabled(true);
+            } else {
+                item.set_text(if index == 0 { self.empty } else { "" });
+                item.set_enabled(false);
+            }
+        }
+        *self.devices.borrow_mut() = targets.iter().map(|t| t.id.clone()).collect();
+    }
+
+    /// The device the entry `id` stands for, if it is one of these.
+    fn device_for(&self, id: &MenuId) -> Option<String> {
+        let index = self
+            .entries
+            .borrow()
+            .iter()
+            .position(|item| item.id() == id)?;
+        self.devices.borrow().get(index).cloned()
+    }
 }
 
 /// A device to offer in the "Cast screen to" submenu.
@@ -61,13 +164,13 @@ pub struct Target {
 pub struct TrayMenu {
     icon: TrayIcon,
     status: MenuItem,
-    cast_to: Submenu,
-    /// The submenu's entries in order; the first is the placeholder while no TV is found.
-    entries: RefCell<Vec<MenuItem>>,
-    /// The device each entry casts to, by position.
-    devices: RefCell<Vec<String>>,
+    cast_to: DeviceList,
     shown: RefCell<Vec<Target>>,
     end: MenuItem,
+    /// Shows the running cast in a window or on another device.
+    monitor: DeviceList,
+    monitor_window: MenuItem,
+    end_monitor: MenuItem,
     /// The app's version, or the newer one to update to; made at the start
     /// and retitled, since adding entries to an open menu closes it on macOS.
     version: MenuItem,
@@ -91,10 +194,18 @@ impl TrayMenu {
     /// Returns a message if the desktop has no tray.
     pub fn new(status: &str) -> Result<Self, String> {
         let status_item = MenuItem::new(status, false, None);
-        let cast_to = Submenu::new("Cast screen to", true);
-        let searching = MenuItem::new(SEARCHING, false, None);
-        cast_to.append(&searching).map_err(|e| e.to_string())?;
+        let cast_to = DeviceList::new("Cast screen to", SEARCHING, "No TVs found")?;
         let end = MenuItem::new("End cast", false, None);
+        // The window comes first, before the devices the search finds.
+        let monitor_window = MenuItem::new("A window here", true, None);
+        let monitor = DeviceList::with_first(
+            "Monitor on",
+            &monitor_window,
+            SEARCHING,
+            "No other devices found",
+        )?;
+        monitor.submenu.set_enabled(false);
+        let end_monitor = MenuItem::new("End monitor", false, None);
         let version = MenuItem::new(version_text(), false, None);
         // The choices live in a window: a tray menu closes on every click.
         let settings = MenuItem::new("Settings…", true, None);
@@ -103,8 +214,10 @@ impl TrayMenu {
         for item in [
             &status_item as &dyn tray_icon::menu::IsMenuItem,
             &PredefinedMenuItem::separator(),
-            &cast_to,
+            &cast_to.submenu,
             &end,
+            &monitor.submenu,
+            &end_monitor,
             &settings,
             &PredefinedMenuItem::separator(),
             &version,
@@ -128,10 +241,11 @@ impl TrayMenu {
             icon: tray,
             status: status_item,
             cast_to,
-            entries: RefCell::new(vec![searching]),
-            devices: RefCell::new(Vec::new()),
             shown: RefCell::new(Vec::new()),
             end,
+            monitor,
+            monitor_window,
+            end_monitor,
             version,
             update_page: RefCell::new(None),
             settings,
@@ -157,49 +271,24 @@ impl TrayMenu {
     /// End cast is only offered while a cast runs, and casting the screen only while none does.
     pub fn set_casting(&self, casting: bool) {
         self.end.set_enabled(casting);
-        self.cast_to.set_enabled(!casting);
+        self.cast_to.submenu.set_enabled(!casting);
     }
 
-    /// Updates the "Cast screen to" entries in place; unchanged lists leave the menu alone.
-    ///
-    /// Entries are retitled rather than rebuilt, and the submenu is never emptied:
-    /// on macOS rebuilding it closes the menu while it is open.
+    /// "Monitor on" is offered while the screen is cast (`can`) and no
+    /// monitor runs; End monitor while one does (`active`).
+    pub fn set_monitor(&self, can: bool, active: bool) {
+        self.monitor.submenu.set_enabled(can && !active);
+        self.end_monitor.set_enabled(active);
+    }
+
+    /// Updates the device entries in place; unchanged lists leave the menu alone.
     pub fn set_targets(&self, targets: &[Target]) {
         if *self.shown.borrow() == targets {
             return;
         }
-        let mut entries = self.entries.borrow_mut();
-        let wanted = targets.len().max(1);
-        while entries.len() < wanted {
-            let item = MenuItem::new("", false, None);
-            if self.cast_to.append(&item).is_err() {
-                break;
-            }
-            entries.push(item);
-        }
-        while entries.len() > wanted && self.cast_to.remove_at(entries.len() - 1).is_some() {
-            entries.pop();
-        }
-        for (index, item) in entries.iter().enumerate() {
-            if let Some(target) = targets.get(index) {
-                item.set_text(&target.label);
-                item.set_enabled(true);
-            } else {
-                item.set_text(if index == 0 { "No TVs found" } else { "" });
-                item.set_enabled(false);
-            }
-        }
-        *self.devices.borrow_mut() = targets.iter().map(|t| t.id.clone()).collect();
+        self.cast_to.set(targets);
+        self.monitor.set(targets);
         *self.shown.borrow_mut() = targets.to_vec();
-    }
-
-    fn target_for(&self, id: &MenuId) -> Option<String> {
-        let index = self
-            .entries
-            .borrow()
-            .iter()
-            .position(|item| item.id() == id)?;
-        self.devices.borrow().get(index).cloned()
     }
 
     /// The next menu choice, if any.
@@ -212,8 +301,17 @@ impl TrayMenu {
             if event.id == *self.quit.id() {
                 return Some(Action::Quit);
             }
-            if let Some(device) = self.target_for(&event.id) {
+            if let Some(device) = self.cast_to.device_for(&event.id) {
                 return Some(Action::CastTo(device));
+            }
+            if event.id == *self.monitor_window.id() {
+                return Some(Action::MonitorTo(Monitor::Window));
+            }
+            if let Some(device) = self.monitor.device_for(&event.id) {
+                return Some(Action::MonitorTo(Monitor::Device(device)));
+            }
+            if event.id == *self.end_monitor.id() {
+                return Some(Action::EndMonitor);
             }
             if event.id == *self.settings.id() {
                 return Some(Action::OpenSettings);
@@ -279,6 +377,11 @@ mod event_loop {
     pub enum Update {
         Status(String),
         Casting(bool),
+        /// Whether a monitor can start, and whether one runs.
+        Monitor {
+            can: bool,
+            active: bool,
+        },
         Targets(Vec<Target>),
         /// A newer version and its release page, or none.
         Offer(Option<(String, String)>),
@@ -299,6 +402,10 @@ mod event_loop {
 
         pub fn set_casting(&self, casting: bool) {
             let _ = self.proxy.send_event(Update::Casting(casting));
+        }
+
+        pub fn set_monitor(&self, can: bool, active: bool) {
+            let _ = self.proxy.send_event(Update::Monitor { can, active });
         }
 
         pub fn set_targets(&self, targets: &[Target]) {
@@ -353,6 +460,7 @@ mod event_loop {
             match update {
                 Update::Status(text) => menu.set_status(&text),
                 Update::Casting(casting) => menu.set_casting(casting),
+                Update::Monitor { can, active } => menu.set_monitor(can, active),
                 Update::Targets(targets) => menu.set_targets(&targets),
                 Update::Offer(update) => menu.set_update(update),
                 Update::Exit => event_loop.exit(),
