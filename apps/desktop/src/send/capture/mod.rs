@@ -27,7 +27,7 @@ use std::sync::mpsc::Receiver;
 use std::time::Duration;
 
 #[cfg(target_os = "linux")]
-pub use linux::{can_extend, start};
+pub use linux::{can_extend, start, start_output};
 #[cfg(target_os = "macos")]
 pub use macos::start;
 #[cfg(windows)]
@@ -125,6 +125,24 @@ impl Screen {
             .into_iter()
             .find(|s| s.key().eq_ignore_ascii_case(key))
     }
+}
+
+/// The name of the display a cast to `device` adds when it extends on KDE;
+/// KWin lists it with a `Virtual-` prefix.
+#[must_use]
+pub fn added_display(device: &str) -> String {
+    format!("{device} (Kastio)")
+}
+
+/// Captures an existing display by name, which only KWin offers: elsewhere
+/// there is never such a display to capture.
+///
+/// # Errors
+///
+/// Never; the signature matches Linux's.
+#[cfg(not(target_os = "linux"))]
+pub async fn start_output(_output: &str, _fps: u32) -> Result<Option<Capture>, CaptureError> {
+    Ok(None)
 }
 
 /// Whether the desktop can add a display for the cast ([`Screen::Extend`]).

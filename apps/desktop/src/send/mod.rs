@@ -8,6 +8,8 @@
 //!             [--sound output|mirror|off] [--move-playing on|off] [--pick-screen]
 //!                           one cast, until Ctrl-C, SIGTERM or the TV ends it
 //! kastio cast --list        the TVs found on the network
+//! kastio cast --monitor NAME (--tv NAME | --window)
+//!                           a picture-only copy of the cast to NAME
 //! ```
 //!
 //! Without the options, the choices saved from the tray are used. `--sound
@@ -20,6 +22,14 @@
 //!
 //! Like the player, one cast is one process: the tray starts `kastio cast`
 //! and ends it with SIGTERM. The sender listens and the TV dials in.
+//!
+//! A monitor is a second, independent cast that shows what a running cast
+//! to NAME shows, on another device or in a window here, so the TV can be
+//! watched from where the computer is. It is picture only (no sound, no
+//! pointer from the monitor), at most 1080p, and changes no saved choice
+//! but the screen-share permission it renews. On KDE it streams the display
+//! the cast to NAME added, through KWin and without asking; otherwise it
+//! shares the screen the casts share by default.
 
 mod capture;
 #[cfg(target_os = "linux")]
@@ -48,7 +58,7 @@ use kastio_proto::{Config, Event, Flags, Role, State};
 use kastio_proto::{usb_session, usb_token};
 use kastio_transport::{Handle, now, random_nonce, random_session_id, random_token, uri};
 
-use capture::{AudioChunk, ScreenFrame, SoundSetup};
+use capture::{AudioChunk, Capture, ScreenFrame, SoundSetup};
 use encode::{AudioEncoder, Encoded, VideoEncoder, VideoSettings};
 use quality::{Resolution, bitrate_limits, ipad_frame, parse_fps, sink_frame, tv_frame};
 use saved::{Saved, SavedTv};
@@ -59,7 +69,8 @@ type Result<T = ()> = std::result::Result<T, String>;
 const SCAN: Duration = Duration::from_secs(3);
 const USAGE: &str = "usage: kastio cast [--tv NAME] [--screen mirror|extend] \
                      [--resolution 720p|1080p|1440p|4k] [--fps 30|60] [--sound output|mirror] \
-                     [--move-playing on|off] [--pick-screen] [--list]";
+                     [--move-playing on|off] [--pick-screen] [--list] \
+                     | --monitor NAME (--tv NAME | --window)";
 const AUDIO_BITRATE: u32 = 128_000;
 /// How long the cast waits for PipeWire to report the screen's real size.
 const SIZE_WAIT: Duration = Duration::from_secs(2);
@@ -82,6 +93,10 @@ struct Args {
     move_playing: Option<bool>,
     /// Ask the portal for a screen again instead of reusing the saved one.
     pick_screen: bool,
+    /// Monitor the cast to this device, by its name.
+    monitor: Option<String>,
+    /// Show the monitor in a window here rather than on a device.
+    window: bool,
 }
 
 fn parse_args(args: impl Iterator<Item = String>) -> Result<Args> {
@@ -96,6 +111,8 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Args> {
             "--tv" => parsed.tv = Some(value()?),
             "--list" => parsed.list = true,
             "--pick-screen" => parsed.pick_screen = true,
+            "--monitor" => parsed.monitor = Some(value()?),
+            "--window" => parsed.window = true,
             "--screen" => {
                 let v = value()?;
                 parsed.screen =
@@ -130,7 +147,12 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Args> {
             other => return Err(format!("unknown argument {other}\n{USAGE}")),
         }
     }
-    Ok(parsed)
+    match (&parsed.monitor, &parsed.tv, parsed.window) {
+        (Some(_), Some(_), true) => Err(format!("--tv or --window, not both\n{USAGE}")),
+        (Some(_), None, false) => Err(format!("--monitor needs --tv or --window\n{USAGE}")),
+        (None, _, true) => Err(format!("--window is for --monitor\n{USAGE}")),
+        _ => Ok(parsed),
+    }
 }
 
 /// `kastio cast …`.
@@ -356,6 +378,9 @@ fn choose_screen(asked: Option<Screen>, saved: Screen, can_extend: bool) -> Scre
 }
 
 async fn cast(args: Args) -> Result {
+    if let Some(of) = &args.monitor {
+        return monitor(&args, of).await;
+    }
     let mut saved = Saved::load();
     let (found, ipads) = tokio::join!(search::scan(SCAN), tokio::task::spawn_blocking(usb::ipads));
     let mut devices = found.map_err(|e| format!("search failed: {e}"))?;
@@ -483,30 +508,232 @@ async fn cast(args: Args) -> Result {
             TARGET_DELAY_MS
         },
     };
-    // The forward to an iPad lives until the cast ends.
-    let (source, mut events, launched, _forward) = if ipad {
-        let (source, events, forward) = dial_ipad(&device, config).await?;
-        (source, events, Launched { previous: None }, Some(forward))
-    } else {
-        let (source, events) = kastio_transport::listen(config, 0)
-            .await
-            .map_err(|e| e.to_string())?;
-        let host = address_towards(device.host).ok_or("no route to the TV")?;
-        let params = serde_json::json!({
-            "uri": uri::build(&host.to_string(), source.local_port(), &session),
-            "token": token.to_base64url(),
-        });
-        let launched = match launch(&device, &params, &mut saved).await {
-            Ok(launched) => launched,
-            Err(e) => {
-                source.close(None);
-                return Err(e);
-            }
-        };
-        (source, events, launched, None)
-    };
+    let reached = reach(&device, config, &mut saved).await?;
+    let ended = stream(&reached.source, reached.events, capture, replayer.as_ref()).await;
+    if matches!(device.kind, DeviceKind::LgTv) {
+        restore(&device, &reached.launched, &saved).await;
+    }
+    ended
+}
 
-    let mut capture = capture;
+/// Where a monitor shows the cast.
+enum MonitorTo {
+    /// The player, in a window on this computer.
+    Window,
+    Device(Device),
+}
+
+/// The highest resolution a monitor is sent at: enough to watch, and
+/// within what every receiver decodes.
+const MONITOR_MAX: Resolution = Resolution::P1080;
+
+/// `kastio cast --monitor OF`: a picture-only copy of the cast to the
+/// device named `OF` (see the module docs).
+async fn monitor(args: &Args, of: &str) -> Result {
+    let saved = Saved::load();
+    let to = if args.window {
+        MonitorTo::Window
+    } else {
+        let (found, ipads) =
+            tokio::join!(search::scan(SCAN), tokio::task::spawn_blocking(usb::ipads));
+        let mut devices = found.map_err(|e| format!("search failed: {e}"))?;
+        devices.extend(ipads.unwrap_or_default());
+        MonitorTo::Device(choose(&devices, args.tv.as_deref(), None)?.clone())
+    };
+    let fps = args.fps.unwrap_or_else(|| saved.fps());
+    let chosen = args.resolution.unwrap_or_else(|| saved.resolution());
+    let resolution = if chosen.frame().1 > MONITOR_MAX.frame().1 {
+        MONITOR_MAX
+    } else {
+        chosen
+    };
+    let capture = monitor_capture(of, resolution, fps, &saved).await?;
+    let screen = capture.screen_size(SIZE_WAIT);
+    let frame = match &to {
+        MonitorTo::Window => sink_frame(resolution, screen),
+        MonitorTo::Device(d) => match d.kind {
+            DeviceKind::LgTv => tv_frame(resolution, screen),
+            DeviceKind::KastioSink => sink_frame(resolution, screen),
+            DeviceKind::UsbIpad => ipad_frame(resolution, screen),
+        },
+    };
+    let usb = matches!(&to, MonitorTo::Device(d) if d.kind == DeviceKind::UsbIpad);
+    log::info!(
+        "cast: monitoring the cast to {of} at {}x{} {fps} fps",
+        frame.0,
+        frame.1
+    );
+    let (session, token) = if usb {
+        (usb_session(), usb_token())
+    } else {
+        (
+            random_session_id().map_err(|e| e.to_string())?,
+            random_token().map_err(|e| e.to_string())?,
+        )
+    };
+    let config = Config {
+        role: Role::Source,
+        name: host_name(),
+        token,
+        session,
+        nonce: random_nonce().map_err(|e| e.to_string())?,
+        capabilities: capabilities(frame, fps, false),
+        features: vec![FEATURE_STATS.into()],
+        bitrate: bitrate_limits(frame, fps),
+        audio_bitrate: AUDIO_BITRATE,
+        target_delay_ms: if usb {
+            USB_TARGET_DELAY_MS
+        } else {
+            TARGET_DELAY_MS
+        },
+    };
+    match to {
+        MonitorTo::Window => {
+            let (source, events, _player) = open_window(config).await?;
+            stream(&source, events, capture, None).await
+        }
+        MonitorTo::Device(device) => {
+            // Launching a TV may save its pairing key; nothing else is kept.
+            // Loaded again, as the capture may have renewed the restore
+            // token on disk, and storing the old copy would undo that.
+            let mut saved = Saved::load();
+            let reached = reach(&device, config, &mut saved).await?;
+            let ended = stream(&reached.source, reached.events, capture, None).await;
+            if device.kind == DeviceKind::LgTv {
+                restore(&device, &reached.launched, &saved).await;
+            }
+            ended
+        }
+    }
+}
+
+/// What a monitor shows: on KDE the display the cast to `of` added, as it
+/// is; otherwise the screen mirror casts share, through the portal's saved
+/// permission. That permission is good for one use, so its renewal is kept.
+async fn monitor_capture(
+    of: &str,
+    resolution: Resolution,
+    fps: u32,
+    saved: &Saved,
+) -> Result<Capture> {
+    let added = format!("Virtual-{}", capture::added_display(of));
+    if let Some(capture) = capture::start_output(&added, fps)
+        .await
+        .map_err(|e| e.to_string())?
+    {
+        log::info!("cast: monitoring {added}");
+        return Ok(capture);
+    }
+    let quiet = SoundSetup {
+        sound: Sound::Off,
+        move_playing: false,
+    };
+    let capture = capture::start(
+        saved.restore_token.as_deref(),
+        Screen::Mirror,
+        quiet,
+        of,
+        resolution.frame(),
+        fps,
+        None,
+    )
+    .await
+    .map_err(|e| e.to_string())?;
+    if capture.restore_token.is_some() {
+        let mut fresh = Saved::load();
+        fresh.restore_token.clone_from(&capture.restore_token);
+        fresh.store();
+    }
+    Ok(capture)
+}
+
+/// Listens on loopback and starts `kastio play` to dial in, as a phone's
+/// launch would. The player ends when the session does, or when the
+/// returned child (holding its stdin) is dropped.
+async fn open_window(
+    config: Config,
+) -> Result<(Handle, kastio_transport::Events, tokio::process::Child)> {
+    use tokio::io::AsyncWriteExt;
+    let session = config.session.clone();
+    let token = config.token.to_base64url();
+    let (source, events) = kastio_transport::listen_on(config, (Ipv4Addr::LOCALHOST, 0).into())
+        .await
+        .map_err(|e| e.to_string())?;
+    let launch = serde_json::json!({
+        "uri": uri::build("127.0.0.1", source.local_port(), &session),
+        "token": token,
+    });
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let mut player = tokio::process::Command::new(exe)
+        .arg("play")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::null())
+        .kill_on_drop(true)
+        .spawn()
+        .map_err(|e| format!("cannot open the monitor window: {e}"))?;
+    // The token goes over stdin, where other users cannot read it.
+    let stdin = player.stdin.as_mut().ok_or("the player has no stdin")?;
+    stdin
+        .write_all(format!("{launch}\n").as_bytes())
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok((source, events, player))
+}
+
+/// A session with a device, and what has to live as long as it does.
+struct Reached {
+    source: Handle,
+    events: kastio_transport::Events,
+    launched: Launched,
+    /// The forward to an iPad lives until the cast ends.
+    _forward: Option<usb::Forward>,
+}
+
+/// Opens the session with `device`: dials an iPad, or listens and has a TV
+/// or another Kastio sink launched to dial in. `config` carries the session
+/// id and token the device is handed.
+async fn reach(device: &Device, config: Config, saved: &mut Saved) -> Result<Reached> {
+    if device.kind == DeviceKind::UsbIpad {
+        let (source, events, forward) = dial_ipad(device, config).await?;
+        return Ok(Reached {
+            source,
+            events,
+            launched: Launched { previous: None },
+            _forward: Some(forward),
+        });
+    }
+    let session = config.session.clone();
+    let token = config.token.to_base64url();
+    let (source, events) = kastio_transport::listen(config, 0)
+        .await
+        .map_err(|e| e.to_string())?;
+    let host = address_towards(device.host).ok_or("no route to the TV")?;
+    let params = serde_json::json!({
+        "uri": uri::build(&host.to_string(), source.local_port(), &session),
+        "token": token,
+    });
+    match launch(device, &params, saved).await {
+        Ok(launched) => Ok(Reached {
+            source,
+            events,
+            launched,
+            _forward: None,
+        }),
+        Err(e) => {
+            source.close(None);
+            Err(e)
+        }
+    }
+}
+
+/// Streams `capture` over the session until it ends or the cast is asked
+/// to stop, replaying the sink's pointer with `replayer` if given.
+async fn stream(
+    source: &Handle,
+    mut events: kastio_transport::Events,
+    mut capture: Capture,
+    replayer: Option<&input::Replayer>,
+) -> Result {
     let frames = capture.take_video().ok_or("capture has no video")?;
     let chunks = capture.take_audio().ok_or("capture has no sound")?;
     let (video_control, video_thread) = spawn("kastio-video", source.clone(), move |c, s| {
@@ -516,11 +743,11 @@ async fn cast(args: Args) -> Result {
         audio_loop(&chunks, &c, &s);
     })?;
     let ended = follow(
-        &source,
+        source,
         &mut events,
         &video_control,
         &audio_control,
-        replayer.as_ref(),
+        replayer,
     )
     .await;
     drop(video_control);
@@ -528,9 +755,6 @@ async fn cast(args: Args) -> Result {
     capture.close().await;
     let _ = video_thread.join();
     let _ = audio_thread.join();
-    if matches!(device.kind, DeviceKind::LgTv) {
-        restore(&device, &launched, &saved).await;
-    }
     ended
 }
 
@@ -1057,6 +1281,36 @@ mod tests {
     fn parse_args_reads_pick_screen() {
         let args = parse(&["--pick-screen"]).expect("args");
         assert!(args.pick_screen);
+    }
+
+    #[test]
+    fn parse_args_reads_a_monitor_in_a_window() {
+        let args = parse(&["--monitor", "Living Room", "--window"]).expect("args");
+        assert_eq!(
+            (args.monitor.as_deref(), args.window),
+            (Some("Living Room"), true)
+        );
+    }
+
+    #[test]
+    fn parse_args_reads_a_monitor_on_a_device() {
+        let args = parse(&["--monitor", "Living Room", "--tv", "iPad"]).expect("args");
+        assert_eq!(args.tv.as_deref(), Some("iPad"));
+    }
+
+    #[test]
+    fn parse_args_rejects_a_monitor_with_nowhere_to_show() {
+        assert!(parse(&["--monitor", "Living Room"]).is_err());
+    }
+
+    #[test]
+    fn parse_args_rejects_a_window_and_a_device_at_once() {
+        assert!(parse(&["--monitor", "Living Room", "--tv", "iPad", "--window"]).is_err());
+    }
+
+    #[test]
+    fn parse_args_rejects_a_window_without_a_monitor() {
+        assert!(parse(&["--window"]).is_err());
     }
 
     #[test]

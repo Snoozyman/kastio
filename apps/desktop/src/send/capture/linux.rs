@@ -18,7 +18,7 @@ use pw::properties::properties;
 use pw::spa;
 
 use super::super::default_sink::DefaultSink;
-use super::kwin::VirtualOutput;
+use super::kwin::{OutputStream, VirtualOutput};
 use super::{
     AUDIO_CHANNELS, AUDIO_RATE, AudioChunk, Capture, CaptureError, PixelFormat, Screen, ScreenArea,
     ScreenFrame, Sound, SoundSetup,
@@ -194,7 +194,7 @@ async fn start_sized(
     sound: SoundSetup,
     device: &str,
 ) -> Result<Capture, CaptureError> {
-    let name = format!("{device} (Kastio)");
+    let name = super::added_display(device);
     let display_name = name.clone();
     let output = tokio::task::spawn_blocking(move || VirtualOutput::create(&name, size.0, size.1))
         .await
@@ -226,6 +226,58 @@ async fn start_sized(
         restore_token: None,
         area: Some(ScreenArea::Output(display_name)),
     })
+}
+
+/// Captures the display KWin names `output` as it is, picture only, with
+/// no portal and no prompt; `Ok(None)` where there is no such display or
+/// the compositor is not KWin. The capture asks for the display's own size,
+/// so KWin has no reason to resize it.
+///
+/// # Errors
+///
+/// Returns [`CaptureError`] if the display is there but cannot be captured.
+pub async fn start_output(output: &str, fps: u32) -> Result<Option<Capture>, CaptureError> {
+    if !VirtualOutput::available() {
+        return Ok(None);
+    }
+    let name = output.to_owned();
+    let Some(stream) = tokio::task::spawn_blocking(move || OutputStream::open(&name))
+        .await
+        .map_err(|e| CaptureError::PipeWire(e.to_string()))?
+        .map_err(CaptureError::PipeWire)?
+    else {
+        return Ok(None);
+    };
+    let size = stream.size;
+    let Started {
+        running,
+        video,
+        audio,
+        negotiated,
+    } = spawn_capture(
+        ScreenNode {
+            remote: None,
+            id: stream.node,
+            size: Some(size),
+            fps,
+        },
+        SoundSetup {
+            sound: Sound::Off,
+            move_playing: false,
+        },
+        output,
+    )?;
+    Ok(Some(Capture {
+        // A tuple drops in order: capture stops before the stream ends.
+        _running: Box::new((running, stream)),
+        close: None,
+        video: Some(video),
+        audio: Some(audio),
+        reported_size: Some(size),
+        negotiated,
+        restore_token: None,
+        area: None,
+    }))
 }
 
 /// The picture size asked for when the screen has no size of its own to
@@ -682,6 +734,56 @@ mod tests {
         runtime.block_on(capture.close());
         std::thread::sleep(Duration::from_secs(1));
         assert_eq!(virtual_outputs(), before, "the display stayed");
+    }
+
+    /// Needs a KDE Plasma session. A monitor captures the display a cast
+    /// added, by name and without the portal, at the display's size, and
+    /// pictures arrive.
+    #[test]
+    #[ignore = "needs a KDE Plasma session"]
+    fn output_capture_streams_a_display_a_cast_added() {
+        let runtime = tokio::runtime::Runtime::new().expect("runtime");
+        let _entered = runtime.enter();
+        let sound = SoundSetup {
+            sound: Sound::Off,
+            move_playing: false,
+        };
+        let size = Some((1280, 720));
+        let starting = start(
+            None,
+            Screen::Extend,
+            sound,
+            "monitor-test",
+            (1280, 720),
+            30,
+            size,
+        );
+        let cast = runtime.block_on(starting).expect("cast capture");
+        let name = format!("Virtual-{}", super::super::added_display("monitor-test"));
+        let mut monitor = runtime
+            .block_on(start_output(&name, 30))
+            .expect("monitor capture")
+            .expect("the added display is found");
+        assert_eq!(monitor.screen_size(Duration::from_secs(5)), size);
+        let frames = monitor.take_video().expect("video");
+        let picture = frames
+            .recv_timeout(Duration::from_secs(5))
+            .expect("the monitor got no picture");
+        assert_eq!((picture.width, picture.height), (1280, 720));
+        drop(frames);
+        runtime.block_on(monitor.close());
+        runtime.block_on(cast.close());
+    }
+
+    /// Needs a KDE Plasma session. A display nobody added is not found.
+    #[test]
+    #[ignore = "needs a KDE Plasma session"]
+    fn output_capture_finds_no_display_by_an_unknown_name() {
+        let runtime = tokio::runtime::Runtime::new().expect("runtime");
+        let found = runtime
+            .block_on(start_output("Virtual-no such display (Kastio)", 30))
+            .expect("no error");
+        assert!(found.is_none());
     }
 
     /// Needs a KDE Plasma session and `kscreen-doctor`; the portal may ask
