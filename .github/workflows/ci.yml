@@ -114,8 +114,14 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: rustup toolchain install stable --profile minimal -c clippy
-      - uses: Swatinem/rust-cache@v2
       - run: brew install ffmpeg pkg-config
+      # ffmpeg-sys-next caches FFmpeg's versioned Cellar path: a new
+      # Homebrew FFmpeg needs a fresh cache, or linking finds no libraries.
+      - id: ffmpeg
+        run: echo "version=$(brew list --versions ffmpeg | cut -d' ' -f2)" >> "$GITHUB_OUTPUT"
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ffmpeg-${{ steps.ffmpeg.outputs.version }}
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
 
