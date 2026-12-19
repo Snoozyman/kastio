@@ -108,6 +108,7 @@ The Linux sender can cast a new display instead of mirroring a screen: the TV be
 - **Where:** offered only when the portal lists the virtual source, so not on wlroots desktops (Sway, Hyprland) or X11. Headless outputs on Sway (`swaymsg create_output`) and Hyprland (`hyprctl output create headless`) could follow. macOS has no public API for a virtual display (only the private `CGVirtualDisplay`), so the Mac keeps mirroring; Android cannot add a display other apps use.
 - **Choice:** the settings window's Screen choice and `kastio cast --screen mirror|extend`, remembered in `sender.json` with a portal restore token of its own. Mirroring stays the default.
 - **Ending:** the cast closes the portal session explicitly (`Capture::close`); dropping an ashpd session does not close it, and the display would stay until the process ends.
+- **Chosen size on KDE (2026-12-09):** the portal's display was 1920x1080 whatever resolution was chosen, as the capture asked for that and KWin sizes the display to it. On KDE the TV's display now goes through KWin's sized display, as the iPad's does (`zkde_screencast_unstable_v1`), at the chosen 16:9 frame and named `<TV> (Kastio)`; elsewhere the portal still picks. The user confirmed a 3840x2160 extend at 4K on the TV with the native receiver (the web receiver stops at 1080p).
 
 ### Scope change: iPad receiver over USB (approved 2026-12-05)
 
@@ -138,6 +139,17 @@ The iPad's touch screen works the desktop's pointer on the screen it shows, over
 - **Desktop, Linux first (decided 2026-12-06):** on KDE Plasma through KWin's `org_kde_kwin_fake_input` (from `wayland-protocols-plasma`, already a dependency), which moves the pointer to absolute positions in the desktop's logical coordinates. It works for both the added display (KWin's own screencast protocol, where the portal has no stream to aim at) and a mirrored screen, and asks nothing. The source lists `input` only when KWin offers the protocol. The screen's place and logical size come from `xdg-output`. Other desktops, Windows and macOS follow later.
 - **Phases:** T1 protocol, core and C ABI (gate: `cargo xtask check`, vectors regenerated); T2 desktop replay on KDE; T3 iPad gestures. **Gate:** with the iPad extended on KDE, tapping a button on the iPad clicks it, dragging moves a window, two fingers scroll a page, and a long press opens a context menu.
 - **Result (2026-12-06):** passed on the iPad Air 1 with KDE Plasma 6.8 (the user: "works"). Checked on the desktop first: a replayed move lands exactly where asked, and KWin names the added display `Virtual-<name>`, which Kastio finds through `xdg-output` (960x720 logical at scale 1.5).
+
+### Scope change: monitor a screen cast (approved 2026-12-08)
+
+While the desktop casts its screen, a copy of what the cast shows can be watched elsewhere: in a window on the computer, or on another device such as the iPad. The protocol keeps one sink per session (spec non-goal "Multiple sinks per session"); a monitor is a second session from a second sender process, so nothing on the wire or in the C ABI changes.
+
+- **Process (decided 2026-12-08):** `kastio cast --monitor NAME (--tv NAME | --window)`, an independent cast with its own capture and encode, not a tee of the running cast's encoder. It costs a second encode, but needs no change to the running cast and lets the monitor take a smaller frame than the TV: a monitor is sent at most 1080p (decided 2026-12-08: re-encode a smaller copy rather than refuse).
+- **Picture only (decided 2026-12-08):** no sound (it would echo out of step beside the TV) and no `input` feature. The monitor changes no saved choice except renewing the portal's one-use restore token when it mirrors.
+- **What it captures:** on KDE, the display the cast to NAME added (`Virtual-<NAME> (Kastio)`), streamed by name through KWin's `stream_output` with no prompt; checked on KWin 6.8, where it streams a display another client added (2026-12-09) and real pictures arrive at the display's size (2026-12-19, `output_capture_streams_a_display_a_cast_added`). On 2026-12-19 `kastio cast --monitor probe --window` against a held `probe (Kastio)` display captured it, the player dialed in over loopback, and it streamed until SIGTERM, leaving no player behind. Otherwise, the screen mirror casts share, through the saved restore token.
+- **Window:** the source listens on loopback and starts `kastio play` with the launch parameters on stdin, as a phone's launch would; closing the window ends the monitor.
+- **Tray (decided 2026-12-08):** while the screen is cast, a "Monitor on" submenu offers "A window here" and the devices found; End monitor stops it, and it ends with the cast. Not offered while a phone casts to the computer.
+- **Gate:** cast to the TV in extend mode on KDE; Monitor on → A window here shows the TV's display, and Monitor on → the iPad shows it too, each following the TV for 10 minutes while the cast carries on unaffected; End monitor and End cast each close the monitor.
 
 ### Scope change: Windows receiver and sender (approved 2026-12-05)
 
